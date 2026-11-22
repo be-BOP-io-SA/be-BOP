@@ -3318,7 +3318,6 @@
 			"badges": "Badges",
 			"sendReceipt": "Bonnetje versturen",
 			"sendBySms": "SMS",
-			"scan": "Scannen",
 			"receiptSent": "Bonnetje verstuurd.",
 			"nfcDisabled": "Zet NFC aan in de instellingen van het toestel om de kaart af te rekenen.",
 			"nfcUnavailable": "Dit toestel heeft geen NFC: het kan geen kaarten afrekenen.",
@@ -3361,7 +3360,8 @@
 				"no": "Nee"
 			},
 			"paidPayments": "Voltooide betalingen",
-			"noPaidPayments": "Geen voltooide betaling."
+			"noPaidPayments": "Geen voltooide betaling.",
+			"sendByNostr": "Verstuur via Nostr"
 		}
 	},
 	"product": {

@@ -3318,7 +3318,6 @@
 			"badges": "Badges",
 			"sendReceipt": "Send the receipt",
 			"sendBySms": "SMS",
-			"scan": "Scan",
 			"receiptSent": "Receipt sent.",
 			"nfcDisabled": "Switch NFC on in the device settings to take the card.",
 			"nfcUnavailable": "This device has no NFC: it cannot take cards.",
@@ -3361,7 +3360,8 @@
 				"no": "No"
 			},
 			"paidPayments": "Completed payments",
-			"noPaidPayments": "No completed payment."
+			"noPaidPayments": "No completed payment.",
+			"sendByNostr": "Send by Nostr"
 		}
 	},
 	"product": {
