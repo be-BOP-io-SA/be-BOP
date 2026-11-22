@@ -3359,7 +3359,9 @@
 				"sessionRequired": "Sessie vereist om te betalen",
 				"yes": "Ja",
 				"no": "Nee"
-			}
+			},
+			"paidPayments": "Voltooide betalingen",
+			"noPaidPayments": "Geen voltooide betaling."
 		}
 	},
 	"product": {

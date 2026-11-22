@@ -3359,7 +3359,9 @@
 				"sessionRequired": "Sessione obbligatoria per incassare",
 				"yes": "Sì",
 				"no": "No"
-			}
+			},
+			"paidPayments": "Pagamenti effettuati",
+			"noPaidPayments": "Nessun pagamento effettuato."
 		}
 	},
 	"product": {
