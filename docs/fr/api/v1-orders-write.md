@@ -13,7 +13,7 @@ Version courte. Contrat detaille : [EN](../../en/api/v1-orders-write.md) + [ADR 
 - Montants en unites mineures ; payment.method = point-of-sale ; pas de currencySnapshot client
 - `notifications: false` sur une commande : be-BOP ne notifie personne à son sujet, ni le client ni la boutique. Les webhooks et les flux d'événements la transmettent quand même. La demande n'est suivie que pour une clé dont la case « Peut couper les notifications » est cochée (décochée par défaut) ; sinon be-BOP prévient comme pour toute commande et le signale par l'avertissement `NOTIFICATIONS_NOT_DISABLED`. Les alertes de challenge et de classement envoyées à la boutique sont des alertes internes à l'admin : elles partent quel que soit ce réglage.
 - Clés créées et révoquées via UI admin (Settings → API Keys, super-admin)
-- OpenAPI public : GET /api/v1/openapi.json ; Swagger UI : GET /api/v1/docs
+- OpenAPI public : GET /api/v1/openapi.json ; Swagger UI : GET /api/v1/docs. Le contrat est généré à partir des fiches de route de `src/lib/server/api/v1/sheets` : chaque opération y est décrite une seule fois. Les schémas zod avec lesquels les routes valident décrivent les requêtes ; les réponses sont décrites par des schémas qu’un test confronte aux vraies réponses des routes. La route y lit le scope qu’elle exige.
 - CORS allowlist admin `apiV1.corsOrigins`, stockee en base sans repli env, jamais wildcard
 - Rate-limit : memoire in-process uniquement (pas de Redis) ; IP exclut GET health / openapi.json / docs et OPTIONS ; `Retry-After` = secondes restantes de la fenetre (pas fixe a 60)
 - Face A (`/api/v1`) ≠ Face B (storefront session) — Bearer sur v1 = clé API uniquement

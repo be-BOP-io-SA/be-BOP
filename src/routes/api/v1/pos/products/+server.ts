@@ -5,6 +5,7 @@ import { apiError } from '$lib/server/api/v1/errors';
 import { jsonWithETag } from '$lib/server/api/v1/validators';
 import { listPosCatalog } from '$lib/server/api/v1/pos/catalog';
 import { parsePictureOptions } from '$lib/server/api/v1/catalog/pictureOptions';
+import { getPosCatalogSheet, type PosCatalogBody } from '$lib/server/api/v1/sheets/pos';
 import { checkRateLimit } from '$lib/server/rateLimit';
 import { runtimeConfig } from '$lib/server/runtime-config';
 import type { LanguageKey } from '$lib/translations';
@@ -19,7 +20,7 @@ export const OPTIONS: RequestHandler = apiV1OptionsHandler;
  * depends on the response being deterministic — see `listPosCatalog` on the sort.
  */
 export const GET: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'pos:read');
+	const apiKeyOrError = await requireApiKey(event, getPosCatalogSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}
@@ -46,5 +47,6 @@ export const GET: RequestHandler = apiV1Handler(async (event) => {
 		runtimeConfig.defaultLanguage as LanguageKey,
 		picture.options
 	);
-	return jsonWithETag(catalog, event.request);
+	const body: PosCatalogBody = catalog;
+	return jsonWithETag(body, event.request);
 });

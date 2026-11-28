@@ -34,7 +34,7 @@ Provide one of:
 
 Secrets look like bebop*ak*{base64url}. Keys are created and revoked in the admin UI (Settings → API Keys, super-admin only). Required scope for this endpoint: orders:write.
 
-Machine-readable contract: GET /api/v1/openapi.json. Interactive viewer: GET /api/v1/docs (Swagger UI, CDN assets).
+Machine-readable contract: GET /api/v1/openapi.json. Interactive viewer: GET /api/v1/docs (Swagger UI, CDN assets). The contract is generated from the route sheets in `src/lib/server/api/v1/sheets`: each operation is described there once. The zod schemas the routes validate with describe the requests; the answers are described by schemas that a test holds to the real answers of the routes. The route reads the scope it asks for from the same sheet.
 
 Keys are stored as SHA-256 of the secret alone (no server-side pepper). The secret is shown once at creation and never logged. Known risk: a DB leak enables offline brute-force of secrets — see architecture doc.
 

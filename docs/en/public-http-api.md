@@ -15,6 +15,8 @@ Interactive storefront checkout stays on Face B (cookies / session). Do not mix 
 
 Interactive OpenAPI: [`/api/v1/docs`](/api/v1/docs) (schema at [`/api/v1/openapi.json`](/api/v1/openapi.json)).
 
+That reference is the place to read what each address takes and answers: its parameters, the body it expects, every answer it gives, and the scope it asks for. It is generated from the same sheets the routes read their scope from, and a test holds the answers it describes to the real answers of the routes. This page says what the reference does not: what the API is for, how to switch it on and how to use it well.
+
 ## Switch the API on (Admin → API Keys)
 
 The API is **off by default**, and only the shop can turn it on: tick **API enabled** on **Admin → API Keys** and save. The page stays usable while the API is off, so keys can be prepared first.
@@ -39,13 +41,15 @@ Send the secret as `Authorization: Bearer <secret>` or `X-Api-Key: <secret>`. Mi
 
 ## Scopes
 
-| Scope          | Endpoints                                                           |
-| -------------- | ------------------------------------------------------------------- |
-| `orders:write` | `POST /api/v1/orders`                                               |
-| `catalog:read` | `GET /api/v1/catalog/products`, `GET /api/v1/catalog/products/{id}` |
-| `orders:read`  | `GET /api/v1/orders/paid`                                           |
+A key carries scopes, each named after what it allows:
 
-Grant only what the partner needs. A catalog-only kiosk should not receive `orders:write`.
+- `catalog:read` reads the catalog;
+- `orders:read` reads the orders, paid or not;
+- `orders:write` writes orders, labels and notes;
+- `orders:stream` follows the order streams;
+- `pos:read`, `pos:write` and `pos:stream` are the same three for a register, on `/api/v1/pos`.
+
+The reference names, on each operation, the one it asks for. Grant only what the partner needs. A catalog-only kiosk should not receive `orders:write`.
 
 ## CORS
 
@@ -55,7 +59,7 @@ Cross-origin browser calls are allowlisted. Server-to-server calls (no `Origin` 
 
 `GET /api/v1/catalog/products?type=resource&tags=tag-a,tag-b&limit=20&cursor=…&lang=en`
 
-Stable DTO: id, aliases, type, translated name/shortDescription, price in **minor units**, PWYW flag, shipping, tags, variations, stock available. Hidden products (neither eShop nor retail visible) are omitted.
+Prices are in **minor units**. Hidden products (neither eShop nor retail visible) are omitted. The fields of a product are in the reference.
 
 ## Orders write
 
@@ -73,7 +77,7 @@ Three Server-Sent Events streams, each with the `orders:stream` scope. They carr
 
 `GET /api/v1/orders/paid?since=…&until=…&limit=20&cursor=…`
 
-Only orders with at least one **paid** payment. Payload includes product lines with the variations chosen on each, and the amount **actually paid**. This replaces a push webhook for partners that prefer to pull (issue #2689). The product-level paid webhook (#2646) now carries the same per-line detail, but it is a push scoped to one product's own lines — it cannot serve a poller that needs every paid order in the shop.
+`GET /api/v1/orders` lists every order in the same way, paid or not, with its status. `/api/v1/orders/paid` only lists the orders with at least one **paid** payment. Payload includes product lines with the variations chosen on each, and the amount **actually paid**. This replaces a push webhook for partners that prefer to pull (issue #2689). The product-level paid webhook (#2646) now carries the same per-line detail, but it is a push scoped to one product's own lines — it cannot serve a poller that needs every paid order in the shop.
 
 ## Conditional GETs (ETag)
 

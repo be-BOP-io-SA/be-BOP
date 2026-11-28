@@ -2,18 +2,13 @@ import { json, type RequestHandler } from '@sveltejs/kit';
 import { apiV1Handler, apiV1OptionsHandler } from '$lib/server/api/v1/handler';
 import { requireApiKey } from '$lib/server/api/v1/auth';
 import { apiError } from '$lib/server/api/v1/errors';
+import { addOrderNoteSheet, type NotesBody } from '$lib/server/api/v1/sheets/ordersWrite';
 import { checkRateLimit } from '$lib/server/rateLimit';
 import { addOrderNote } from '$lib/server/api/v1/orders/addNote';
-import { z } from 'zod';
+import { addNoteSchema } from '$lib/server/api/v1/schemas/orders-annotate';
 
 export { trailingSlash } from '$lib/server/api/v1/trailing-slash';
 export const OPTIONS: RequestHandler = apiV1OptionsHandler;
-
-const addNoteSchema = z
-	.object({
-		content: z.string().trim().min(1).max(5000)
-	})
-	.strict();
 
 /**
  * Append an employee note to an existing order.
@@ -27,7 +22,7 @@ const addNoteSchema = z
  * repeated remark is a fact about the order, not an accident to swallow.
  */
 export const POST: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'orders:write');
+	const apiKeyOrError = await requireApiKey(event, addOrderNoteSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}
@@ -68,5 +63,6 @@ export const POST: RequestHandler = apiV1Handler(async (event) => {
 		return apiError(404, 'NOT_FOUND', 'Order not found');
 	}
 
-	return json({ ok: true, orderId: result.orderId, notes: result.notes });
+	const answer: NotesBody = { ok: true, orderId: result.orderId, notes: result.notes };
+	return json(answer);
 });

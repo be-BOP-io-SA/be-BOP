@@ -7,13 +7,15 @@ import { writeBatch } from '$lib/server/api/v1/orders/writeBatch';
 import { listOrders } from '$lib/server/api/v1/orders/listPaid';
 import { ORDER_LISTING_QUERY } from '$lib/server/api/v1/orders/listingQuery';
 import { parseApiQuery } from '$lib/server/api/v1/query';
+import { listOrdersSheet, type OrdersBody } from '$lib/server/api/v1/sheets/orders';
+import { postOrdersSheet } from '$lib/server/api/v1/sheets/ordersWrite';
 import { checkRateLimit } from '$lib/server/rateLimit';
 
 export { trailingSlash } from '$lib/server/api/v1/trailing-slash';
 export const OPTIONS: RequestHandler = apiV1OptionsHandler;
 
 export const GET: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'orders:read');
+	const apiKeyOrError = await requireApiKey(event, listOrdersSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}
@@ -41,16 +43,13 @@ export const GET: RequestHandler = apiV1Handler(async (event) => {
 		});
 	}
 
-	return json({
-		ok: true,
-		orders: result.orders,
-		page: result.page
-	});
+	const body: OrdersBody = { ok: true, orders: result.orders, page: result.page };
+	return json(body);
 });
 
 export const POST: RequestHandler = apiV1Handler(async (event) => {
 	const { request, locals } = event;
-	const apiKeyOrError = await requireApiKey(event, 'orders:write');
+	const apiKeyOrError = await requireApiKey(event, postOrdersSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}

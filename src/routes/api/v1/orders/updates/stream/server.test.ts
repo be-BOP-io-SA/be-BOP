@@ -70,6 +70,11 @@ class FrameReader {
 	private buffer = '';
 	private readonly reader: ReadableStreamDefaultReader<Uint8Array>;
 	private readonly decoder = new TextDecoder();
+	/**
+	 * A read the caller stopped waiting for is still open, and it takes the next chunk: a new read
+	 * started beside it would never see that chunk. The next call waits for this one instead.
+	 */
+	private pendingRead: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
 
 	constructor(res: Response) {
 		if (!res.body) {
@@ -90,12 +95,15 @@ class FrameReader {
 				}
 				continue;
 			}
+			this.pendingRead ??= this.reader.read();
 			const chunk = await Promise.race([
-				this.reader.read(),
-				new Promise<{ done: true; value: undefined }>((resolve) =>
-					setTimeout(() => resolve({ done: true, value: undefined }), quietMs)
-				)
+				this.pendingRead,
+				new Promise<null>((resolve) => setTimeout(() => resolve(null), quietMs))
 			]);
+			if (chunk === null) {
+				return null;
+			}
+			this.pendingRead = null;
 			if (chunk.done) {
 				return null;
 			}
@@ -129,6 +137,26 @@ function parseFrame(raw: string): Frame | null {
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** How long an event that is expected is waited for. A ceiling for a failure, never a delay. */
+const WAIT_FOR_AN_EVENT_MS = 10_000;
+
+/**
+ * Resolves once the order watch the hub is about to open has its position on the server, which is
+ * when the writes made from then on are the ones it reports.
+ */
+function nextWatchOpening(): Promise<void> {
+	const watch = collections.orders.watch.bind(collections.orders);
+	return new Promise((resolve) => {
+		vi.spyOn(collections.orders, 'watch').mockImplementationOnce(((
+			...args: Parameters<typeof watch>
+		) => {
+			const stream = watch(...args);
+			stream.once('resumeTokenChanged', () => resolve());
+			return stream;
+		}) as typeof watch);
+	});
+}
+
 /** The first frame of a stream opened at the live edge: an id with no event. */
 async function openingIdOf(reader: FrameReader): Promise<string> {
 	const frame = await reader.next();
@@ -145,6 +173,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	closeAllStreams();
 	for (const controller of openConnections.splice(0)) {
 		controller.abort();
@@ -323,16 +352,19 @@ describe('the sales streams', () => {
 		const key = makeKey();
 		const order = await annotatedOrder();
 		await addOrderLabel({ orderId: order._id, labelId: 'vip', label: { name: 'VIP client' } });
+		const watchIsOpen = nextWatchOpening();
 		const reader = new FrameReader(await connect(handler, key));
 		await openingIdOf(reader);
 
-		// The watch only sees what is written once its cursor is open: touch until it answers.
-		await expect
-			.poll(async () => {
-				await collections.orders.updateOne({ _id: order._id }, { $set: { updatedAt: new Date() } });
-				return (await reader.next(100))?.data;
-			})
-			.toMatchObject({ orderId: order._id, labels: [{ id: 'vip', name: 'VIP client' }] });
+		// The watch only sees what is written once the server holds its cursor: write after that.
+		await watchIsOpen;
+		await collections.orders.updateOne({ _id: order._id }, { $set: { updatedAt: new Date() } });
+
+		const frame = await reader.next(WAIT_FOR_AN_EVENT_MS);
+		expect(frame?.data).toMatchObject({
+			orderId: order._id,
+			labels: [{ id: 'vip', name: 'VIP client' }]
+		});
 	});
 });
 

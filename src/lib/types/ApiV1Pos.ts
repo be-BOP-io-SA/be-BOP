@@ -8,12 +8,13 @@
  */
 
 import type { ApiV1Warning } from './ApiV1';
+import type { Currency } from './Currency';
 import type { Product } from './Product';
 
 /** A price on the wire: an integer amount in minor units (`1250` in CHF is 12.50 CHF). */
 export type PosPrice = {
 	amountMinor: number;
-	currency: string;
+	currency: Currency;
 };
 
 /**

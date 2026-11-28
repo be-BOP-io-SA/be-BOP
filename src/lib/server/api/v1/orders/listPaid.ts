@@ -47,7 +47,7 @@ export type PaidOrderItemDto = {
 	quantity: number;
 	chosenVariations?: Record<string, string>;
 	/** Per-unit price after any line discount. Units actually charged = quantity - freeQuantity. */
-	unitPrice: { amountMinor: number; currency: string };
+	unitPrice: { amountMinor: number; currency: Currency };
 	/** Units given away on the line (POS offer). Omitted when zero. */
 	freeQuantity?: number;
 };
@@ -58,7 +58,7 @@ export type PaidOrderDto = {
 	createdAt: string;
 	paidAt: string | null;
 	/** What was received, VAT included. */
-	amountPaid: { amountMinor: number; currency: string };
+	amountPaid: { amountMinor: number; currency: Currency };
 	/** The VAT contained in `amountPaid`, one entry per rate. Absent when the order carries none. */
 	vat?: Array<{ rate: number; amountMinor: number }>;
 	/**
@@ -373,7 +373,7 @@ export async function listPaidOrders(query: PaidOrdersQuery): Promise<
 	return { orders, page: { limit, nextCursor } };
 }
 
-export type OrderReadDto = PaidOrderDto & { status: string };
+export type OrderReadDto = PaidOrderDto & { status: OrderPaymentStatus };
 
 /** Full orders:read DTO — includes unpaid rows; amountPaid may be zero. */
 export function toOrderReadDto(order: Order, labelNames?: LabelNames): OrderReadDto {

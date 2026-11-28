@@ -7,7 +7,7 @@ import { CURRENCIES } from '$lib/types/Currency';
  *
  * Every be-BOP currency is accepted; an integration contract that pins a single one is a subset.
  */
-const posPriceSchema = z
+export const posPriceSchema = z
 	.object({
 		amountMinor: z
 			.number()
@@ -15,17 +15,30 @@ const posPriceSchema = z
 			.positive('amountMinor must be > 0'),
 		currency: z.enum(CURRENCIES)
 	})
-	.strict();
+	.strict()
+	.describe(
+		'A price on the wire, as on `/api/v1/orders`: an integer amount in minor units ' +
+			'(`1250` in CHF is 12.50 CHF).'
+	);
 
-const posSaleItemSchema = z
+export const posSaleItemSchema = z
 	.object({
 		/** Catalog product slug — a be-BOP product `_id`. */
-		product: z.string().trim().min(1).max(200),
+		product: z
+			.string()
+			.trim()
+			.min(1)
+			.max(200)
+			.describe('Catalog product slug (see `PosCatalogProduct.slug`).'),
 		quantity: z.number().int().positive().max(1_000_000),
-		/** Unit price at sale time. */
-		price: posPriceSchema,
-		/** The variation chosen in each family, by family name, as the catalog lists them. */
-		chosenVariations: z.record(z.string(), z.string()).optional()
+		price: posPriceSchema.describe('Unit price at sale time.'),
+		chosenVariations: z
+			.record(z.string(), z.string())
+			.optional()
+			.describe(
+				'The variation chosen in each family, by family name, as `PosCatalogProduct.variations` ' +
+					'lists them.'
+			)
 	})
 	.strict();
 
@@ -41,18 +54,40 @@ const posSaleItemSchema = z
  */
 const SOLD_AT_MAX_FUTURE_MS = 24 * 60 * 60 * 1000;
 
-const posSaleSchema = z
+export const posSaleSchema = z
 	.object({
 		/** Minted by the caller. Never be-BOP's order `_id`. */
-		externalOrderId: z.string().trim().min(1).max(200),
-		items: z.array(posSaleItemSchema).min(1).max(500),
+		externalOrderId: z
+			.string()
+			.trim()
+			.min(1)
+			.max(200)
+			.describe(
+				"Minted by the caller. Correlation handle, one per sale — never be-BOP's order id. " +
+					"Named `saleRef` in the seam document; be-BOP's name is used here."
+			),
+		items: z
+			.array(posSaleItemSchema)
+			.min(1)
+			.max(500)
+			.describe('The currency of the price of each line must be the one of `totalPrice`.'),
 		totalPrice: posPriceSchema,
 		/**
 		 * Slug of the PoS payment subtype the shop configured, resolved against
 		 * `posPaymentSubtypes`. be-BOP splits payment into an axis — always `point-of-sale` for a
 		 * till — and this subtype; an integration names its own.
 		 */
-		method: z.string().trim().min(1).max(200),
+		method: z
+			.string()
+			.trim()
+			.min(1)
+			.max(200)
+			.describe(
+				'Slug of the PoS payment subtype the shop configured. be-BOP models payment on two ' +
+					'levels: an axis (always `point-of-sale` here) and this subtype, resolved against ' +
+					"the shop's configured subtypes. A slug the shop has not configured raises a " +
+					'POS_LABEL_UNKNOWN warning on each sale rather than a silent mislabel.'
+			),
 		/**
 		 * When the sale happened at the till, not when it was ingested. RFC 3339 with offset, so the
 		 * instant is unambiguous whatever the till's timezone.
@@ -63,9 +98,25 @@ const posSaleSchema = z
 		 * appended to. A sale in the future is always a bug; a sale in the past is a late batch,
 		 * which is exactly what a till that lost its link is expected to produce.
 		 */
-		soldAt: z.string().datetime({ offset: true }),
-		/** `false`: nobody is notified about this sale, as on `/api/v1/orders`. */
-		notifications: z.boolean().optional()
+		soldAt: z
+			.string()
+			.datetime({ offset: true })
+			.describe(
+				'When the sale happened at the till, RFC 3339 with offset. Distinct from the ' +
+					'ingestion time, which in a deferred batch may land much later; reporting and VAT ' +
+					'day boundaries follow this. Bounded on the future only, at 24 hours: a sale ahead ' +
+					'of now is a bug, while a sale in the past is a late batch and is accepted however ' +
+					'old. The window is wide enough to absorb any timezone misconfiguration (at most ' +
+					'14 hours) or daylight-saving shift.'
+			),
+		notifications: z
+			.boolean()
+			.optional()
+			.describe(
+				'`false`: be-BOP notifies nobody about this sale, neither the customer nor the ' +
+					'shop. Absent: the shop’s usual notifications. Only followed for an API key ' +
+					'that may turn notifications off; for any other key be-BOP notifies as usual.'
+			)
 	})
 	.strict()
 	.superRefine((sale, ctx) => {

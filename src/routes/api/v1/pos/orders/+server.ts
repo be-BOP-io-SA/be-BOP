@@ -3,6 +3,12 @@ import { apiV1Handler, apiV1OptionsHandler } from '$lib/server/api/v1/handler';
 import { requireApiKey } from '$lib/server/api/v1/auth';
 import { apiError } from '$lib/server/api/v1/errors';
 import { jsonWithETag } from '$lib/server/api/v1/validators';
+import {
+	listPaidPosOrdersSheet,
+	pushPosSalesSheet,
+	type PosPaidOrdersBody,
+	type PosSalesBody
+} from '$lib/server/api/v1/sheets/pos';
 import { checkRateLimit } from '$lib/server/rateLimit';
 import { streamSinceDate } from '$lib/server/api/v1/orders/paidStream';
 import { listPosPaidOrders, posResumePoint } from '$lib/server/api/v1/pos/paidEvents';
@@ -29,7 +35,7 @@ const DEFAULT_PAGE = 100;
 const MAX_PAGE = 500;
 
 export const GET: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'pos:read');
+	const apiKeyOrError = await requireApiKey(event, listPaidPosOrdersSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}
@@ -65,7 +71,8 @@ export const GET: RequestHandler = apiV1Handler(async (event) => {
 		tag,
 		...(apiKey.ownOrdersOnly && { ordersOfKey: apiKey._id })
 	});
-	return jsonWithETag(page, event.request);
+	const answer: PosPaidOrdersBody = page;
+	return jsonWithETag(answer, event.request);
 });
 
 /**
@@ -81,7 +88,7 @@ export const GET: RequestHandler = apiV1Handler(async (event) => {
  * clear on its own stays a 500, which is what a retrying client should see.
  */
 export const POST: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'pos:write');
+	const apiKeyOrError = await requireApiKey(event, pushPosSalesSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}
@@ -128,5 +135,6 @@ export const POST: RequestHandler = apiV1Handler(async (event) => {
 			ingested
 		});
 	}
-	return json(outcome.response);
+	const answer: PosSalesBody = outcome.response;
+	return json(answer);
 });

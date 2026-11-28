@@ -7,6 +7,7 @@ import { getCatalogProduct } from '$lib/server/api/v1/catalog/listProducts';
 import { catalogLanguageParam } from '$lib/server/api/v1/catalog/listingQuery';
 import { parseApiQuery } from '$lib/server/api/v1/query';
 import { parsePictureOptions } from '$lib/server/api/v1/catalog/pictureOptions';
+import { getCatalogProductSheet, type CatalogProductBody } from '$lib/server/api/v1/sheets/catalog';
 import { checkRateLimit } from '$lib/server/rateLimit';
 import { runtimeConfig } from '$lib/server/runtime-config';
 import type { LanguageKey } from '$lib/translations';
@@ -15,7 +16,7 @@ export { trailingSlash } from '$lib/server/api/v1/trailing-slash';
 export const OPTIONS: RequestHandler = apiV1OptionsHandler;
 
 export const GET: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'catalog:read');
+	const apiKeyOrError = await requireApiKey(event, getCatalogProductSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}
@@ -50,5 +51,6 @@ export const GET: RequestHandler = apiV1Handler(async (event) => {
 	if (!product) {
 		return apiError(404, 'NOT_FOUND', 'Product not found');
 	}
-	return jsonWithETag({ ok: true, language, product }, event.request);
+	const body: CatalogProductBody = { ok: true, language, product };
+	return jsonWithETag(body, event.request);
 });

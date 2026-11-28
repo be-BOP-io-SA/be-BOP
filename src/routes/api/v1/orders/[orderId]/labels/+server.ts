@@ -2,29 +2,15 @@ import { json, type RequestHandler } from '@sveltejs/kit';
 import { apiV1Handler, apiV1OptionsHandler } from '$lib/server/api/v1/handler';
 import { requireApiKey } from '$lib/server/api/v1/auth';
 import { apiError } from '$lib/server/api/v1/errors';
+import { addOrderLabelSheet, type LabelsBody } from '$lib/server/api/v1/sheets/ordersWrite';
 import { checkRateLimit } from '$lib/server/rateLimit';
 import { addOrderLabel } from '$lib/server/api/v1/orders/addLabel';
-import { zodLabelColor } from '$lib/server/zod';
+import { addLabelSchema } from '$lib/server/api/v1/schemas/orders-annotate';
 import { reportSuspiciousCall } from '$lib/server/api/suspicious';
 import { carriesCssDeclaration, isLabelColor } from '$lib/utils/labelColor';
-import { z } from 'zod';
 
 export { trailingSlash } from '$lib/server/api/v1/trailing-slash';
 export const OPTIONS: RequestHandler = apiV1OptionsHandler;
-
-const addLabelSchema = z
-	.object({
-		labelId: z.string().trim().min(1).max(200),
-		/**
-		 * How the label should look if the shop does not have it yet. All optional, all ignored when
-		 * the label already exists: a caller labels its own orders, it does not restyle the shop's.
-		 */
-		name: z.string().trim().min(1).max(100).optional(),
-		/** Hexadecimal (`#F7931A`) or a named CSS color (`orange`), nothing else. */
-		color: zodLabelColor().optional(),
-		icon: z.string().trim().min(1).max(100).optional()
-	})
-	.strict();
 
 /**
  * Put an order label on an order that already exists.
@@ -38,7 +24,7 @@ const addLabelSchema = z
  * A key restricted to its own orders gets a 404 for any other order, as if it did not exist.
  */
 export const POST: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'orders:write');
+	const apiKeyOrError = await requireApiKey(event, addOrderLabelSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}
@@ -97,10 +83,11 @@ export const POST: RequestHandler = apiV1Handler(async (event) => {
 			: apiError(400, 'VALIDATION_ERROR', `Label id cannot be created: ${labelId}`, { labelId });
 	}
 
-	return json({
+	const answer: LabelsBody = {
 		ok: true,
 		orderId: result.orderId,
 		labels: result.labels,
 		labelCreated: result.labelCreated
-	});
+	};
+	return json(answer);
 });

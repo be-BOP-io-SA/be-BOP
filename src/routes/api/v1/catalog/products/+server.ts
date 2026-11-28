@@ -7,6 +7,7 @@ import { listCatalogProducts } from '$lib/server/api/v1/catalog/listProducts';
 import { CATALOG_LISTING_QUERY } from '$lib/server/api/v1/catalog/listingQuery';
 import { parseApiQuery } from '$lib/server/api/v1/query';
 import { parsePictureOptions } from '$lib/server/api/v1/catalog/pictureOptions';
+import { listCatalogProductsSheet, type CatalogListBody } from '$lib/server/api/v1/sheets/catalog';
 import { checkRateLimit } from '$lib/server/rateLimit';
 import { runtimeConfig } from '$lib/server/runtime-config';
 import type { LanguageKey } from '$lib/translations';
@@ -15,7 +16,7 @@ export { trailingSlash } from '$lib/server/api/v1/trailing-slash';
 export const OPTIONS: RequestHandler = apiV1OptionsHandler;
 
 export const GET: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'catalog:read');
+	const apiKeyOrError = await requireApiKey(event, listCatalogProductsSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}
@@ -52,13 +53,11 @@ export const GET: RequestHandler = apiV1Handler(async (event) => {
 		runtimeConfig.defaultLanguage as LanguageKey
 	);
 
-	return jsonWithETag(
-		{
-			ok: true,
-			language: result.language,
-			products: result.products,
-			page: result.page
-		},
-		event.request
-	);
+	const body: CatalogListBody = {
+		ok: true,
+		language: result.language,
+		products: result.products,
+		page: result.page
+	};
+	return jsonWithETag(body, event.request);
 });

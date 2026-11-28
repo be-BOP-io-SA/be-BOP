@@ -1,146 +1,178 @@
 import { describe, expect, it } from 'vitest';
 import { buildOpenApiDocument } from './openapi';
 
-describe('buildOpenApiDocument', () => {
-	it('returns OpenAPI 3 document with openapi field and core paths', () => {
-		const doc = buildOpenApiDocument({ serverUrl: 'https://shop.example' });
-		expect(doc.openapi).toMatch(/^3\./);
-		expect(doc.info.version).toBe('v1');
-		expect(doc.paths['/api/v1/health']).toBeTruthy();
-		expect(doc.paths['/api/v1/orders']).toBeTruthy();
-		expect(doc.paths['/api/v1/catalog/products']).toBeTruthy();
-		expect(doc.paths['/api/v1/orders/paid']).toBeTruthy();
-		expect(doc.paths['/api/v1/orders/paid/stream']).toBeTruthy();
-		expect(doc.paths['/api/v1/orders/stream']).toBeTruthy();
-		expect(doc.paths['/api/v1/orders/updates/stream']).toBeTruthy();
-		expect(doc.paths['/api/v1/openapi.json']).toBeTruthy();
-		expect(doc.paths['/api/v1/docs']).toBeTruthy();
-		expect(doc.components.securitySchemes.BearerAuth).toBeTruthy();
-		expect(doc.components.securitySchemes.ApiKeyAuth).toBeTruthy();
-		expect(doc.servers[0].url).toBe('https://shop.example');
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+/** The document as the JSON a client receives, which is what these tests are about. */
+const documentOf = (opts?: Parameters<typeof buildOpenApiDocument>[0]): Json =>
+	JSON.parse(JSON.stringify(buildOpenApiDocument(opts)));
+
+function has(node: Json, ...keys: string[]): boolean {
+	let current: Json | undefined = node;
+	for (const key of keys) {
+		if (typeof current !== 'object' || current === null || !(key in current)) {
+			return false;
+		}
+		current = (current as { [key: string]: Json })[key];
+	}
+	return true;
+}
+
+/** What the document holds at that place, and a clear failure when there is nothing there. */
+function at(node: Json, ...keys: string[]): Json {
+	let current: Json = node;
+	for (const [index, key] of keys.entries()) {
+		if (!has(current, key)) {
+			throw new Error(`the document has nothing at ${keys.slice(0, index + 1).join(' → ')}`);
+		}
+		current = (current as { [key: string]: Json })[key];
+	}
+	return current;
+}
+
+const parameterNames = (operation: Json) =>
+	(at(operation, 'parameters') as Array<{ name: string }>).map((parameter) => parameter.name);
+
+const rights = (scope: string) => [{ BearerAuth: [scope] }, { ApiKeyAuth: [scope] }];
+
+describe('the API document', () => {
+	it('is an OpenAPI 3 document with its core paths', () => {
+		const doc = documentOf({ serverUrl: 'https://shop.example' });
+		expect(at(doc, 'openapi')).toMatch(/^3\./);
+		expect(at(doc, 'info', 'version')).toBe('v1');
+		for (const path of [
+			'/api/v1/health',
+			'/api/v1/orders',
+			'/api/v1/catalog/products',
+			'/api/v1/orders/paid',
+			'/api/v1/orders/paid/stream',
+			'/api/v1/orders/stream',
+			'/api/v1/orders/updates/stream',
+			'/api/v1/openapi.json',
+			'/api/v1/docs'
+		]) {
+			expect(has(doc, 'paths', path), path).toBe(true);
+		}
+		expect(has(doc, 'components', 'securitySchemes', 'BearerAuth')).toBe(true);
+		expect(has(doc, 'components', 'securitySchemes', 'ApiKeyAuth')).toBe(true);
+		expect(at(doc, 'servers', '0', 'url')).toBe('https://shop.example');
 	});
 
-	it('documents orders write security scopes and reusable schemas', () => {
-		const doc = buildOpenApiDocument();
-		const post = doc.paths['/api/v1/orders'].post;
-		expect(post.security).toEqual([
-			{ BearerAuth: ['orders:write'] },
-			{ ApiKeyAuth: ['orders:write'] }
-		]);
-		expect(post.requestBody.content['application/json'].schema).toEqual({
+	it('documents the orders write rights and its reusable schemas', () => {
+		const doc = documentOf();
+		const post = at(doc, 'paths', '/api/v1/orders', 'post');
+		expect(at(post, 'security')).toEqual(rights('orders:write'));
+		expect(at(post, 'requestBody', 'content', 'application/json', 'schema')).toEqual({
 			$ref: '#/components/schemas/OrderWriteRequest'
 		});
-		expect(doc.components.schemas.OrderWriteRequest).toBeTruthy();
-		expect(doc.components.schemas.OrderWriteCommand).toBeTruthy();
-		const statusEnum = doc.components.schemas.OrdersWriteResponse.properties.status.enum;
+		expect(has(doc, 'components', 'schemas', 'OrderWriteRequest')).toBe(true);
+		expect(has(doc, 'components', 'schemas', 'OrderWriteCommand')).toBe(true);
+		const statusEnum = at(
+			doc,
+			'components',
+			'schemas',
+			'OrdersWriteResponse',
+			'properties',
+			'status',
+			'enum'
+		);
 		expect(statusEnum).toContain('ok_with_warnings');
 		expect(statusEnum).toContain('ok_with_errors');
 	});
 
-	it('documents catalog:read, orders:read, and paid-orders poll', () => {
-		const doc = buildOpenApiDocument();
-		expect(doc.tags.some((t) => t.name === 'catalog')).toBe(true);
-		expect(doc.paths['/api/v1/catalog/products']).toBeTruthy();
-		expect(doc.paths['/api/v1/catalog/products/{id}']).toBeTruthy();
-		expect(doc.paths['/api/v1/orders/paid']).toBeTruthy();
-		expect(doc.info.description).toMatch(/catalog:read/);
-		expect(doc.info.description).toMatch(/orders:read/);
-		expect(doc.components.securitySchemes.BearerAuth.description).toMatch(/orders:write/);
-		expect(doc.components.securitySchemes.BearerAuth.description).toMatch(/catalog:read/);
-		const catalogGet = doc.paths['/api/v1/catalog/products'].get;
-		expect(catalogGet.security).toEqual([
-			{ BearerAuth: ['catalog:read'] },
-			{ ApiKeyAuth: ['catalog:read'] }
-		]);
-		const paidGet = doc.paths['/api/v1/orders/paid'].get;
-		expect(paidGet.security).toEqual([
-			{ BearerAuth: ['orders:read'] },
-			{ ApiKeyAuth: ['orders:read'] }
-		]);
+	it('documents catalog:read, orders:read, and the paid-orders poll', () => {
+		const doc = documentOf();
+		expect(at(doc, 'tags')).toContainEqual(expect.objectContaining({ name: 'catalog' }));
+		for (const path of [
+			'/api/v1/catalog/products',
+			'/api/v1/catalog/products/{id}',
+			'/api/v1/orders/paid'
+		]) {
+			expect(has(doc, 'paths', path), path).toBe(true);
+		}
+		expect(at(doc, 'info', 'description')).toMatch(/catalog:read/);
+		expect(at(doc, 'info', 'description')).toMatch(/orders:read/);
+		const bearer = at(doc, 'components', 'securitySchemes', 'BearerAuth', 'description');
+		expect(bearer).toMatch(/orders:write/);
+		expect(bearer).toMatch(/catalog:read/);
+		expect(at(doc, 'paths', '/api/v1/catalog/products', 'get', 'security')).toEqual(
+			rights('catalog:read')
+		);
+		expect(at(doc, 'paths', '/api/v1/orders/paid', 'get', 'security')).toEqual(
+			rights('orders:read')
+		);
+		expect(at(doc, 'paths', '/api/v1/orders', 'get', 'security')).toEqual(rights('orders:read'));
 	});
 
 	it('documents pictures as be-BOP links in every generated size, never object storage', () => {
-		const doc = buildOpenApiDocument();
-		expect(doc.components.schemas.CatalogProduct.properties.picture).toEqual({
+		const doc = documentOf();
+		const schemas = at(doc, 'components', 'schemas');
+		expect(at(schemas, 'CatalogProduct', 'properties', 'picture')).toEqual({
 			$ref: '#/components/schemas/CatalogPicture'
 		});
-		expect(doc.components.schemas.PosImageData.allOf).toEqual([
-			{ $ref: '#/components/schemas/CatalogPicture' }
-		]);
-
-		const picture = doc.components.schemas.CatalogPicture;
-		expect(picture.required).toEqual(['url', 'width', 'height', 'formats']);
-		expect(picture.description).toMatch(/never at object storage/i);
+		const picture = at(schemas, 'CatalogPicture');
+		expect(at(schemas, 'PosImageData', 'properties')).toEqual(at(picture, 'properties'));
+		expect(at(picture, 'required')).toEqual(['url', 'width', 'height', 'formats']);
+		expect(at(picture, 'description')).toMatch(/never at object storage/i);
 		// The bytes come from the API's own route, not the storefront one headless mode gates.
 		const bytesPath = /\/api\/v1\/catalog\/products\/.+\/picture\/\d+$/;
-		expect(picture.properties.url.example).toMatch(bytesPath);
-		expect(picture.properties.formats.items.properties.url.example).toMatch(bytesPath);
-		expect(doc.paths['/api/v1/catalog/products/{id}/picture/{width}']).toBeTruthy();
+		expect(at(picture, 'properties', 'url', 'example')).toMatch(bytesPath);
+		expect(at(picture, 'properties', 'formats', 'items', 'properties', 'url', 'example')).toMatch(
+			bytesPath
+		);
+		expect(has(doc, 'paths', '/api/v1/catalog/products/{id}/picture/{width}')).toBe(true);
 	});
 
 	it('documents the per-product picture endpoint as JSON, like the rest of the surface', () => {
-		const get = buildOpenApiDocument().paths['/api/v1/catalog/products/{id}/picture'].get;
-		expect(get.security).toEqual([
-			{ BearerAuth: ['catalog:read'] },
-			{ ApiKeyAuth: ['catalog:read'] }
-		]);
-		expect(Object.keys(get.responses['200'].content)).toEqual(['application/json']);
-		expect(get.responses['200'].content['application/json'].schema.properties.picture).toEqual({
+		const get = at(documentOf(), 'paths', '/api/v1/catalog/products/{id}/picture', 'get');
+		expect(at(get, 'security')).toEqual(rights('catalog:read'));
+		const ok = at(get, 'responses', '200');
+		expect(Object.keys(at(ok, 'content') as object)).toEqual(['application/json']);
+		expect(at(ok, 'content', 'application/json', 'schema', 'properties', 'picture')).toEqual({
 			$ref: '#/components/schemas/CatalogPicture'
 		});
-		expect(get.responses['304']).toBeTruthy();
+		expect(has(get, 'responses', '304')).toBe(true);
 	});
 
 	it('documents the paid-order SSE stream: event-stream body, Last-Event-ID, no start date', () => {
-		const get = buildOpenApiDocument().paths['/api/v1/orders/paid/stream'].get;
-		// Streaming is its own scope: holding a connection open is not the same as reading a page.
-		expect(get.security).toEqual([
-			{ BearerAuth: ['orders:stream'] },
-			{ ApiKeyAuth: ['orders:stream'] }
-		]);
-		expect(get.responses['200'].content['text/event-stream']).toBeTruthy();
-		const names = get.parameters.map((param) => param.name);
+		const get = at(documentOf(), 'paths', '/api/v1/orders/paid/stream', 'get');
+		// Streaming is its own right: holding a connection open is not the same as reading a page.
+		expect(at(get, 'security')).toEqual(rights('orders:stream'));
+		expect(has(get, 'responses', '200', 'content', 'text/event-stream')).toBe(true);
+		const names = parameterNames(get);
 		expect(names).not.toContain('since_ts');
 		expect(names).toContain('Last-Event-ID');
-		expect(get.description).toMatch(/heartbeat/);
+		expect(at(get, 'description')).toMatch(/heartbeat/);
 	});
 
 	it('documents the PoS seam as its own surface, in the seam wire shapes', () => {
-		const doc = buildOpenApiDocument();
-		expect(doc.tags.some((tag) => tag.name === 'pos')).toBe(true);
+		const doc = documentOf();
+		expect(at(doc, 'tags')).toContainEqual(expect.objectContaining({ name: 'pos' }));
 
-		const catalog = doc.paths['/api/v1/pos/products'].get;
-		// Its own scope: a till credential must not double as a general catalog reader.
-		expect(catalog.security).toEqual([{ BearerAuth: ['pos:read'] }, { ApiKeyAuth: ['pos:read'] }]);
+		const catalog = at(doc, 'paths', '/api/v1/pos/products', 'get');
+		// Its own right: a till credential must not double as a general catalog reader.
+		expect(at(catalog, 'security')).toEqual(rights('pos:read'));
 		// Whole catalog, no page cursor.
-		expect(catalog.parameters.map((param) => param.name)).toEqual([
-			'picture',
-			'sizes',
-			'If-None-Match'
-		]);
-		expect(catalog.responses['304']).toBeTruthy();
+		expect(parameterNames(catalog)).toEqual(['picture', 'sizes', 'If-None-Match']);
+		expect(has(catalog, 'responses', '304')).toBe(true);
 
 		// tagIds alone is a list of slugs; the dictionary resolves them.
-		const catalogSchema = catalog.responses['200'].content['application/json'].schema;
-		expect(catalogSchema.required).toEqual(['products', 'tags']);
-		expect(catalogSchema.properties.tags.items).toEqual({
+		const catalogSchema = at(catalog, 'responses', '200', 'content', 'application/json', 'schema');
+		expect(at(catalogSchema, 'required')).toEqual(['products', 'tags']);
+		expect(at(catalogSchema, 'properties', 'tags', 'items')).toEqual({
 			$ref: '#/components/schemas/PosCatalogTag'
 		});
 
-		const stream = doc.paths['/api/v1/pos/orders/stream'].get;
-		expect(stream.responses['200'].content['text/event-stream']).toBeTruthy();
-		expect(stream.description).toMatch(/advisory/);
-		expect(stream.description).toMatch(/at-least-once/);
-
-		expect(stream.security).toEqual([
-			{ BearerAuth: ['pos:stream'] },
-			{ ApiKeyAuth: ['pos:stream'] }
-		]);
+		const stream = at(doc, 'paths', '/api/v1/pos/orders/stream', 'get');
+		expect(has(stream, 'responses', '200', 'content', 'text/event-stream')).toBe(true);
+		expect(at(stream, 'description')).toMatch(/advisory/);
+		expect(at(stream, 'description')).toMatch(/at-least-once/);
+		expect(at(stream, 'security')).toEqual(rights('pos:stream'));
 
 		// The poll is the primary transport and shares the stream's resume vocabulary.
-		const poll = doc.paths['/api/v1/pos/orders'].get;
-		expect(poll.security).toEqual([{ BearerAuth: ['pos:read'] }, { ApiKeyAuth: ['pos:read'] }]);
-		expect(poll.parameters.map((param) => param.name)).toEqual([
+		const poll = at(doc, 'paths', '/api/v1/pos/orders', 'get');
+		expect(at(poll, 'security')).toEqual(rights('pos:read'));
+		expect(parameterNames(poll)).toEqual([
 			'since_ts',
 			'last_event_id',
 			'tag',
@@ -148,99 +180,112 @@ describe('buildOpenApiDocument', () => {
 			'If-None-Match'
 		]);
 
-		const push = doc.paths['/api/v1/pos/orders'].post;
-		expect(push.security).toEqual([{ BearerAuth: ['pos:write'] }, { ApiKeyAuth: ['pos:write'] }]);
-		expect(push.requestBody.content['application/json'].schema.type).toBe('array');
+		const push = at(doc, 'paths', '/api/v1/pos/orders', 'post');
+		expect(at(push, 'security')).toEqual(rights('pos:write'));
+		expect(at(push, 'requestBody', 'content', 'application/json', 'schema', 'type')).toBe('array');
 	});
 
 	it('keeps the PoS wire shapes distinct from the general API ones', () => {
-		const schemas = buildOpenApiDocument().components.schemas;
+		const schemas = at(documentOf(), 'components', 'schemas');
 		// Minor units on the seam, as everywhere else.
-		expect(schemas.PosPrice.properties.amountMinor.type).toBe('integer');
-		expect(schemas.PosPrice.required).toEqual(['amountMinor', 'currency']);
-		expect(schemas.AmountMinor.type).toBe('integer');
+		expect(at(schemas, 'PosPrice', 'properties', 'amountMinor', 'type')).toBe('integer');
+		expect(at(schemas, 'PosPrice', 'required')).toEqual(['amountMinor', 'currency']);
+		expect(at(schemas, 'AmountMinor', 'type')).toBe('integer');
 		// Slug, which PosSaleItem.product refers back to.
-		expect(schemas.PosCatalogProduct.required).toContain('slug');
+		expect(at(schemas, 'PosCatalogProduct', 'required')).toContain('slug');
 		// Catalog prices exclude VAT on both surfaces, so both publish the resolved rate.
-		expect(schemas.PosCatalogProduct.required).toContain('vatRate');
-		expect(schemas.CatalogProduct.properties.vatRate.type).toBe('number');
+		expect(at(schemas, 'PosCatalogProduct', 'required')).toContain('vatRate');
+		expect(at(schemas, 'CatalogProduct', 'properties', 'vatRate', 'type')).toBe('number');
 		// returnable is never emitted: returnables are flagged by tag.
-		expect(Object.keys(schemas.PosCatalogProduct.properties)).not.toContain('returnable');
+		expect(Object.keys(at(schemas, 'PosCatalogProduct', 'properties') as object)).not.toContain(
+			'returnable'
+		);
 		// No order is flagged as belonging to a particular integration; what it does carry is what
 		// a register needs to reconcile — the amount received and the VAT inside it.
-		expect(Object.keys(schemas.PosPaidOrderEvent.properties)).toEqual([
+		expect(Object.keys(at(schemas, 'PosPaidOrderEvent', 'properties') as object)).toEqual([
 			'orderId',
+			'externalOrderId',
+			'customFields',
 			'amount',
 			'chosenVariations',
 			'vat'
 		]);
-		expect(schemas.PosPaidOrderEvent.required).toEqual(['orderId', 'amount']);
+		expect(at(schemas, 'PosPaidOrderEvent', 'required')).toEqual(['orderId', 'amount']);
 		// The seam reuses the shared picture schema.
-		expect(schemas.PosImageData.allOf).toEqual([{ $ref: '#/components/schemas/CatalogPicture' }]);
+		expect(at(schemas, 'PosImageData', 'properties')).toEqual(
+			at(schemas, 'CatalogPicture', 'properties')
+		);
 	});
 
 	it('documents the picture encoding and size parameters on every catalog read', () => {
-		const paths = buildOpenApiDocument().paths as unknown as Record<
-			string,
-			Record<
-				string,
-				{ parameters?: Array<{ name: string; schema?: { enum?: string[]; pattern?: string } }> }
-			>
-		>;
+		const doc = documentOf();
 		for (const path of [
 			'/api/v1/catalog/products',
 			'/api/v1/catalog/products/{id}',
 			'/api/v1/catalog/products/{id}/picture',
 			'/api/v1/pos/products'
 		]) {
-			const params = paths[path].get.parameters ?? [];
-			expect(params.find((param) => param.name === 'picture')?.schema?.enum).toEqual([
+			const parameters = at(doc, 'paths', path, 'get', 'parameters') as Array<{
+				name: string;
+				schema?: { enum?: string[]; pattern?: string };
+			}>;
+			expect(parameters.find((p) => p.name === 'picture')?.schema?.enum, path).toEqual([
 				'url',
 				'data-uri',
 				'none'
 			]);
-			expect(params.find((param) => param.name === 'sizes')?.schema?.pattern).toBe(
+			expect(parameters.find((p) => p.name === 'sizes')?.schema?.pattern, path).toBe(
 				'^(all|[1-9][0-9]*)$'
 			);
 		}
 	});
 
 	it('documents conditional GETs (ETag / If-None-Match / 304) on reads only', () => {
-		type LooseOperation = {
-			parameters?: Array<{ name: string }>;
-			responses: Record<string, { headers?: Record<string, unknown>; content?: unknown }>;
-		};
-		const paths = buildOpenApiDocument().paths as unknown as Record<
-			string,
-			Record<string, LooseOperation>
-		>;
+		const doc = documentOf();
 		for (const path of [
 			'/api/v1/catalog/products',
 			'/api/v1/catalog/products/{id}',
 			'/api/v1/orders/paid'
 		]) {
-			const op = paths[path].get;
-			expect(op.parameters?.some((param) => param.name === 'If-None-Match')).toBe(true);
-			expect(op.responses['200'].headers?.ETag).toBeTruthy();
-			expect(op.responses['304']).toBeTruthy();
-			expect(op.responses['304'].headers?.ETag).toBeTruthy();
-			expect(op.responses['304'].content).toBeUndefined();
+			const get = at(doc, 'paths', path, 'get');
+			expect(parameterNames(get), path).toContain('If-None-Match');
+			expect(has(get, 'responses', '200', 'headers', 'ETag'), path).toBe(true);
+			expect(has(get, 'responses', '304'), path).toBe(true);
+			expect(has(get, 'responses', '304', 'headers', 'ETag'), path).toBe(true);
+			expect(has(get, 'responses', '304', 'content'), path).toBe(false);
 		}
 		// Writes stay on idempotency keys: no validator, no precondition.
-		const post = paths['/api/v1/orders'].post;
-		expect(post.responses['304']).toBeUndefined();
-		expect(post.responses['200'].headers).toBeUndefined();
+		const post = at(doc, 'paths', '/api/v1/orders', 'post');
+		expect(has(post, 'responses', '304')).toBe(false);
+		expect(has(post, 'responses', '200', 'headers')).toBe(false);
 	});
 
 	it('strongly recommends externalPaymentId on OrderPayment and shows it in example', () => {
-		const doc = buildOpenApiDocument();
-		const payment = doc.components.schemas.OrderPayment;
-		expect(payment.properties.externalPaymentId.description).toMatch(/strongly recommended/i);
-		const example =
-			doc.paths['/api/v1/orders'].post.requestBody.content['application/json'].example;
+		const doc = documentOf();
+		expect(
+			at(
+				doc,
+				'components',
+				'schemas',
+				'OrderPayment',
+				'properties',
+				'externalPaymentId',
+				'description'
+			)
+		).toMatch(/strongly recommended/i);
+		const example = at(
+			doc,
+			'paths',
+			'/api/v1/orders',
+			'post',
+			'requestBody',
+			'content',
+			'application/json',
+			'example'
+		) as { orders: Array<{ payments: Array<{ externalPaymentId?: string }> }> };
 		expect(example.orders[0].payments[0].externalPaymentId).toBeTruthy();
-		expect(doc.components.schemas.ApiV1Warning.properties.code.enum).toContain(
-			'PAYMENT_SYNC_FAILED'
-		);
+		expect(
+			at(doc, 'components', 'schemas', 'ApiV1Warning', 'properties', 'code', 'enum')
+		).toContain('PAYMENT_SYNC_FAILED');
 	});
 });

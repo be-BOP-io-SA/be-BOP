@@ -2,6 +2,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { apiV1Handler, apiV1OptionsHandler } from '$lib/server/api/v1/handler';
 import { requireApiKey } from '$lib/server/api/v1/auth';
 import { apiError } from '$lib/server/api/v1/errors';
+import { streamOrderUpdatesSheet } from '$lib/server/api/v1/sheets/orders';
 import { checkRateLimit } from '$lib/server/rateLimit';
 import { toOrderAnnotationDto } from '$lib/server/api/v1/orders/listPaid';
 import { openPaidOrderStream } from '$lib/server/api/v1/orders/paidStreamConnection';
@@ -21,7 +22,7 @@ export const OPTIONS: RequestHandler = apiV1OptionsHandler;
  * sale twice. A system that needs them subscribes here.
  */
 export const GET: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'orders:stream');
+	const apiKeyOrError = await requireApiKey(event, streamOrderUpdatesSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}

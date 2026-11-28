@@ -2,6 +2,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { apiV1Handler, apiV1OptionsHandler } from '$lib/server/api/v1/handler';
 import { requireApiKey } from '$lib/server/api/v1/auth';
 import { apiError } from '$lib/server/api/v1/errors';
+import { streamPaidPosOrdersSheet } from '$lib/server/api/v1/sheets/pos';
 import { checkRateLimit } from '$lib/server/rateLimit';
 import { openPaidOrderStream } from '$lib/server/api/v1/orders/paidStreamConnection';
 import { encodeStreamCursor } from '$lib/server/api/v1/orders/paidStream';
@@ -28,7 +29,7 @@ export const OPTIONS: RequestHandler = apiV1OptionsHandler;
  * rather than failing.
  */
 export const GET: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'pos:stream');
+	const apiKeyOrError = await requireApiKey(event, streamPaidPosOrdersSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}

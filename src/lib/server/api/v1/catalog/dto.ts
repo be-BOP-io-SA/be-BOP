@@ -1,4 +1,5 @@
 import type { LanguageKey } from '$lib/translations';
+import type { Currency } from '$lib/types/Currency';
 import type { Product } from '$lib/types/Product';
 import { amountToMinor } from '../orders/money';
 import type { CatalogPictureDto } from './pictures';
@@ -9,7 +10,7 @@ export type CatalogProductDto = {
 	type: Product['type'];
 	name: string;
 	shortDescription: string;
-	price: { amountMinor: number; currency: string };
+	price: { amountMinor: number; currency: Currency };
 	/**
 	 * VAT rate as a percentage, resolved against the shop's country. `price` excludes it: the
 	 * amount a customer pays is `price * (1 + vatRate / 100)`.
@@ -31,7 +32,7 @@ export type CatalogProductDto = {
 	 * What a value adds to the product price, by family then value — only for the values where it
 	 * is not zero.
 	 */
-	variationPrices?: Record<string, Record<string, { amountMinor: number; currency: string }>>;
+	variationPrices?: Record<string, Record<string, { amountMinor: number; currency: Currency }>>;
 	stock?: { available: number };
 };
 

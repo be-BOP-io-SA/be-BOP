@@ -15,6 +15,8 @@ Le checkout vitrine reste Face B (cookies / session). Ne pas mélanger les deux.
 
 OpenAPI interactif : [`/api/v1/docs`](/api/v1/docs) (schéma [`/api/v1/openapi.json`](/api/v1/openapi.json)).
 
+Cette référence est l’endroit où lire ce que prend et répond chaque adresse : ses paramètres, le corps attendu, chacune de ses réponses, et le scope qu’elle exige. Elle est générée à partir des mêmes fiches où les routes lisent leur scope, et un test confronte les réponses qu’elle décrit aux vraies réponses des routes. Cette page dit ce que la référence ne dit pas : à quoi sert l’API, comment l’activer et comment bien s’en servir.
+
 ## Activer l’API (Admin → API Keys)
 
 L’API est **désactivée par défaut**, et seule la boutique peut l’activer : cocher **API activée** dans **Admin → API Keys** et enregistrer. La page reste utilisable tant que l’API est désactivée, ce qui permet de préparer les clés d’abord.
@@ -39,13 +41,15 @@ Envoyer le secret en `Authorization: Bearer <secret>` ou `X-Api-Key: <secret>`. 
 
 ## Scopes
 
-| Scope          | Endpoints                                                           |
-| -------------- | ------------------------------------------------------------------- |
-| `orders:write` | `POST /api/v1/orders`                                               |
-| `catalog:read` | `GET /api/v1/catalog/products`, `GET /api/v1/catalog/products/{id}` |
-| `orders:read`  | `GET /api/v1/orders/paid`                                           |
+Une clé porte des scopes, chacun nommé d’après ce qu’il permet :
 
-N’accorder que le nécessaire. Une borne catalogue-only ne doit pas recevoir `orders:write`.
+- `catalog:read` lit le catalogue ;
+- `orders:read` lit les commandes, payées ou non ;
+- `orders:write` écrit des commandes, des étiquettes et des notes ;
+- `orders:stream` suit les flux de commandes ;
+- `pos:read`, `pos:write` et `pos:stream` sont les trois mêmes pour une caisse, sur `/api/v1/pos`.
+
+La référence indique, sur chaque opération, celui qu’elle exige. N’accorder que le nécessaire. Une borne catalogue-only ne doit pas recevoir `orders:write`.
 
 ## CORS
 
@@ -55,7 +59,7 @@ Les appels navigateur cross-origin sont sur liste blanche. Les appels serveur à
 
 `GET /api/v1/catalog/products?type=resource&tags=tag-a,tag-b&limit=20&cursor=…&lang=fr`
 
-DTO stable : id, alias, type, nom/description courte traduits, prix en **unités mineures**, flag PWYW, livraison, tags, variations, stock disponible. Les produits cachés (ni eShop ni retail) sont omis.
+Les prix sont en **unités mineures**. Les produits cachés (ni eShop ni retail) sont omis. Les champs d’un produit sont dans la référence.
 
 ## Écriture commandes
 
@@ -73,7 +77,7 @@ Trois flux Server-Sent Events, chacun avec le droit `orders:stream`. Ils portent
 
 `GET /api/v1/orders/paid?since=…&until=…&limit=20&cursor=…`
 
-Uniquement les commandes avec au moins un paiement **paid**. Le payload contient les lignes produit avec la variation choisie sur chacune, et le montant **réellement payé**. Ce n’est pas un webhook (issue #2689). Le webhook produit #2646 transporte désormais le même détail par ligne, mais c'est un push limité aux lignes de son propre produit : il ne peut pas servir un poller qui veut toutes les commandes payées de la boutique.
+`GET /api/v1/orders` liste de la même façon toutes les commandes, payées ou non, avec leur statut. `/api/v1/orders/paid` ne liste que les commandes avec au moins un paiement **paid**. Le payload contient les lignes produit avec la variation choisie sur chacune, et le montant **réellement payé**. Ce n’est pas un webhook (issue #2689). Le webhook produit #2646 transporte désormais le même détail par ligne, mais c'est un push limité aux lignes de son propre produit : il ne peut pas servir un poller qui veut toutes les commandes payées de la boutique.
 
 ## GET conditionnels (ETag)
 

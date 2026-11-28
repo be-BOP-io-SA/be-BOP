@@ -1,4 +1,8 @@
 import type { RequestHandler } from '@sveltejs/kit';
+import {
+	getCatalogProductPictureSheet,
+	type CatalogPictureBody
+} from '$lib/server/api/v1/sheets/catalog';
 import { apiV1Handler, apiV1OptionsHandler } from '$lib/server/api/v1/handler';
 import { requireApiKey } from '$lib/server/api/v1/auth';
 import { apiError } from '$lib/server/api/v1/errors';
@@ -20,7 +24,7 @@ export const OPTIONS: RequestHandler = apiV1OptionsHandler;
  * product's sizes without re-reading a catalog page.
  */
 export const GET: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'catalog:read');
+	const apiKeyOrError = await requireApiKey(event, getCatalogProductPictureSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}
@@ -62,5 +66,6 @@ export const GET: RequestHandler = apiV1Handler(async (event) => {
 		return apiError(404, 'NOT_FOUND', 'Product has no picture');
 	}
 
-	return jsonWithETag({ ok: true, picture }, event.request);
+	const body: CatalogPictureBody = { ok: true, picture };
+	return jsonWithETag(body, event.request);
 });

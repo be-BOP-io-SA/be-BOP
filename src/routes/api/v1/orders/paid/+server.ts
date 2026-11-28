@@ -6,13 +6,14 @@ import { jsonWithETag } from '$lib/server/api/v1/validators';
 import { listPaidOrders } from '$lib/server/api/v1/orders/listPaid';
 import { ORDER_LISTING_QUERY } from '$lib/server/api/v1/orders/listingQuery';
 import { parseApiQuery } from '$lib/server/api/v1/query';
+import { listPaidOrdersSheet, type PaidOrdersBody } from '$lib/server/api/v1/sheets/orders';
 import { checkRateLimit } from '$lib/server/rateLimit';
 
 export { trailingSlash } from '$lib/server/api/v1/trailing-slash';
 export const OPTIONS: RequestHandler = apiV1OptionsHandler;
 
 export const GET: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'orders:read');
+	const apiKeyOrError = await requireApiKey(event, listPaidOrdersSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}
@@ -40,12 +41,6 @@ export const GET: RequestHandler = apiV1Handler(async (event) => {
 		});
 	}
 
-	return jsonWithETag(
-		{
-			ok: true,
-			orders: result.orders,
-			page: result.page
-		},
-		event.request
-	);
+	const body: PaidOrdersBody = { ok: true, orders: result.orders, page: result.page };
+	return jsonWithETag(body, event.request);
 });
