@@ -8,6 +8,7 @@ import {
 	ensureLocation,
 	isStripeTerminalReady
 } from '$lib/server/stripe-terminal';
+export { trailingSlash } from '$lib/server/api/v1/trailing-slash';
 
 export const OPTIONS: RequestHandler = apiV1OptionsHandler;
 

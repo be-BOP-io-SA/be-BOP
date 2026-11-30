@@ -6,6 +6,7 @@ import { requireApiKey } from '$lib/server/api/v1/auth';
 import { apiError } from '$lib/server/api/v1/errors';
 import { operatorFromBadge, operatorFromPin } from '$lib/server/arm-pos';
 import { POS_ACTIONS } from '$lib/types/PosAction';
+export { trailingSlash } from '$lib/server/api/v1/trailing-slash';
 
 export const OPTIONS: RequestHandler = apiV1OptionsHandler;
 

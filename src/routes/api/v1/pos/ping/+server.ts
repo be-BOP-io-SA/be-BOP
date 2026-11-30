@@ -2,6 +2,7 @@ import { json, type RequestHandler } from '@sveltejs/kit';
 import { apiV1Handler, apiV1OptionsHandler } from '$lib/server/api/v1/handler';
 import { requireApiKey } from '$lib/server/api/v1/auth';
 import { runtimeConfig } from '$lib/server/runtime-config';
+export { trailingSlash } from '$lib/server/api/v1/trailing-slash';
 
 export const OPTIONS: RequestHandler = apiV1OptionsHandler;
 
