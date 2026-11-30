@@ -79,6 +79,12 @@
 	// Lock screen (arm-pos): the operator picks their name, then gives their PIN or their badge.
 	let operatorId = '';
 	let pinDigits = '';
+	// A PIN is never kept: the page stays mounted from one operator to the next, so what was typed is
+	// forgotten once the terminal is unlocked, and after a refusal.
+	$: if (!data.locked || form?.error) {
+		operatorId = data.locked ? operatorId : '';
+		pinDigits = '';
+	}
 	let badgeForm: HTMLFormElement;
 	let badgeInput: HTMLInputElement;
 	// The be-BOP-pos app listens for a badge only while the page defines this, and calls it with each
