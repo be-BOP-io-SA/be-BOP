@@ -91,7 +91,9 @@ export async function load({ locals, params }) {
 
 	const vatByRate = new Map<number, number>();
 	itemsForTicket.forEach((item) => {
-		if (!item.vatRate) {
+		// A shop with VAT disabled prints no VAT line. A shop that charges VAT keeps its 0% line: it
+		// shows that an item is exempt, not forgotten.
+		if (!item.vatRate && runtimeConfig.vatExempted) {
 			return;
 		}
 		const vatAmount = item.totalIncl - item.totalExcl;
