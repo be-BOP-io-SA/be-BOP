@@ -126,6 +126,15 @@
 		requiresAuthentication = true;
 	}
 
+	// Restricting who can order asks for authentication by default, the stricter case: otherwise a
+	// visitor who is not signed in passes the list by typing a listed address at checkout. The shop
+	// may untick it knowingly. A product saved with a list keeps its setting.
+	function restrictChanged(event: Event) {
+		if ((event.currentTarget as HTMLInputElement).checked) {
+			requiresAuthentication = true;
+		}
+	}
+
 	let paymentMethods = product.paymentMethods || [...availablePaymentMethods];
 	let restrictPaymentMethods = !!product.paymentMethods;
 	let vatProfileId = product.vatProfileId || '';
@@ -2044,6 +2053,7 @@
 								type="checkbox"
 								name="hasWhitelist"
 								bind:checked={hasWhitelist}
+								on:change={restrictChanged}
 							/>
 							{t('admin.productForm.saleLocks.restrict')}
 						</label>
