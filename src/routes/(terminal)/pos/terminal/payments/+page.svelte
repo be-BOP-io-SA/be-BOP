@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { useI18n } from '$lib/i18n';
 	import PriceTag from '$lib/components/PriceTag.svelte';
+	import IconFilter from '~icons/ant-design/filter-outlined';
+	import IconFiltering from '~icons/ant-design/filter-filled';
 
 	export let data;
 
@@ -24,6 +26,7 @@
 	let amountMax: number | null = null;
 	let from = '';
 	let to = '';
+	let filtersOpen = false;
 
 	const unique = (values: string[]) => [...new Set(values)];
 	$: operators = unique(data.paid.flatMap((paid) => (paid.operator ? [paid.operator] : [])));
@@ -52,8 +55,11 @@
 		);
 	}
 
-	$: shown = data.paid.filter((paid) =>
-		matches(paid, { operator, method, amountMin, amountMax, from, to })
+	$: filters = { operator, method, amountMin, amountMax, from, to };
+	$: shown = data.paid.filter((paid) => matches(paid, filters));
+	// The icon is filled while a filter narrows the list down.
+	$: filtering = Object.values(filters).some(
+		(value) => typeof value === 'number' || (typeof value === 'string' && value !== '')
 	);
 
 	function reset() {
@@ -67,64 +73,73 @@
 </script>
 
 <main class="flex-1 flex flex-col items-center gap-4 p-4 body-mainPlan">
-	<h1 class="text-2xl">{t('pos.terminal.paidPayments')}</h1>
-	{#if data.paid.length}
-		<details class="w-full max-w-sm">
-			<summary class="text-lg">{tf('title')}</summary>
-			<div class="flex flex-col gap-3 mt-3">
-				<label class="form-label">
-					{tf('operator')}
-					<select class="form-input" bind:value={operator}>
-						<option value="">{tf('all')}</option>
-						{#each operators as alias}
-							<option value={alias}>{alias}</option>
-						{/each}
-					</select>
+	<div class="w-full max-w-sm flex items-center justify-between gap-2">
+		<h1 class="text-2xl">{t('pos.terminal.paidPayments')}</h1>
+		{#if data.paid.length}
+			<button
+				type="button"
+				aria-label={tf('title')}
+				aria-expanded={filtersOpen}
+				on:click={() => (filtersOpen = !filtersOpen)}
+			>
+				<svelte:component this={filtering ? IconFiltering : IconFilter} class="w-7 h-7" />
+			</button>
+		{/if}
+	</div>
+	{#if data.paid.length && filtersOpen}
+		<div class="w-full max-w-sm flex flex-col gap-3">
+			<label class="form-label">
+				{tf('operator')}
+				<select class="form-input" bind:value={operator}>
+					<option value="">{tf('all')}</option>
+					{#each operators as alias}
+						<option value={alias}>{alias}</option>
+					{/each}
+				</select>
+			</label>
+			<label class="form-label">
+				{tf('method')}
+				<select class="form-input" bind:value={method}>
+					<option value="">{tf('all')}</option>
+					{#each methods as value}
+						<option {value}>{methodLabel(value)}</option>
+					{/each}
+				</select>
+			</label>
+			<div class="flex gap-2">
+				<label class="form-label w-1/2">
+					{tf('amountMin')} ({currency})
+					<input
+						type="number"
+						min="0"
+						step="any"
+						inputmode="decimal"
+						class="form-input"
+						bind:value={amountMin}
+					/>
 				</label>
-				<label class="form-label">
-					{tf('method')}
-					<select class="form-input" bind:value={method}>
-						<option value="">{tf('all')}</option>
-						{#each methods as value}
-							<option {value}>{methodLabel(value)}</option>
-						{/each}
-					</select>
+				<label class="form-label w-1/2">
+					{tf('amountMax')} ({currency})
+					<input
+						type="number"
+						min="0"
+						step="any"
+						inputmode="decimal"
+						class="form-input"
+						bind:value={amountMax}
+					/>
 				</label>
-				<div class="flex gap-2">
-					<label class="form-label w-1/2">
-						{tf('amountMin')} ({currency})
-						<input
-							type="number"
-							min="0"
-							step="any"
-							inputmode="decimal"
-							class="form-input"
-							bind:value={amountMin}
-						/>
-					</label>
-					<label class="form-label w-1/2">
-						{tf('amountMax')} ({currency})
-						<input
-							type="number"
-							min="0"
-							step="any"
-							inputmode="decimal"
-							class="form-input"
-							bind:value={amountMax}
-						/>
-					</label>
-				</div>
-				<label class="form-label">
-					{tf('from')}
-					<input type="datetime-local" class="form-input" bind:value={from} />
-				</label>
-				<label class="form-label">
-					{tf('to')}
-					<input type="datetime-local" class="form-input" bind:value={to} />
-				</label>
-				<button type="button" class="btn pos-secondary" on:click={reset}>{tf('reset')}</button>
 			</div>
-		</details>
+			<label class="form-label">
+				{tf('from')}
+				<input type="datetime-local" class="form-input" bind:value={from} />
+			</label>
+			<label class="form-label">
+				{tf('to')}
+				<input type="datetime-local" class="form-input" bind:value={to} />
+			</label>
+			<button type="button" class="btn pos-secondary" on:click={reset}>{tf('reset')}</button>
+		</div>
 	{/if}
 	{#each shown as paid (paid.id)}
 		<a
