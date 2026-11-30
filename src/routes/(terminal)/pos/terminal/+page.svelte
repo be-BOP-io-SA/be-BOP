@@ -81,8 +81,11 @@
 	let pinDigits = '';
 	// A PIN is never kept: the page stays mounted from one operator to the next, so what was typed is
 	// forgotten once the terminal is unlocked, and after a refusal.
-	$: if (!data.locked || form?.error) {
-		operatorId = data.locked ? operatorId : '';
+	$: if (!(data.paired && data.locked)) {
+		operatorId = '';
+		pinDigits = '';
+	}
+	$: if (form?.error) {
 		pinDigits = '';
 	}
 	let badgeForm: HTMLFormElement;
@@ -96,21 +99,20 @@
 	$: chosenOperator =
 		data.paired && data.locked ? data.operators.find((o) => o.id === operatorId) : undefined;
 	$: badgeHint = chosenOperator?.hasPin ? 'pos.terminal.pinOrBadge' : 'pos.terminal.presentBadge';
+	function presentBadge(identifier: string) {
+		// Cleared first, so that the same refusal shows again for each badge presented.
+		form = null;
+		// The badge stands for a password: it opens nothing before its profile is chosen.
+		chooseProfileFirst = !operatorId;
+		if (operatorId && badgeForm) {
+			badgeInput.value = identifier;
+			badgeForm.requestSubmit();
+		}
+	}
 	$: if (mounted) {
 		const hooks = window as unknown as TerminalHooks;
 		if (data.paired && data.locked) {
-			hooks.bebopTerminal = {
-				badge(identifier: string) {
-					// Cleared first, so that the same refusal shows again for each badge presented.
-					form = null;
-					// The badge stands for a password: it opens nothing before its profile is chosen.
-					chooseProfileFirst = !operatorId;
-					if (operatorId && badgeForm) {
-						badgeInput.value = identifier;
-						badgeForm.requestSubmit();
-					}
-				}
-			};
+			hooks.bebopTerminal = { badge: presentBadge };
 		} else {
 			delete hooks.bebopTerminal;
 		}
