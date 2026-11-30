@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { useI18n } from '$lib/i18n';
 
 	export let data;
@@ -15,47 +14,11 @@
 		pins[userId] = Array.from(digits, (n) => String(n % 10)).join('');
 		generatedPins[userId] = true;
 	}
-
-	// Inside the be-BOP-pos app, the identifier is written on the badge with its NFC module.
-	type NfcBridge = { writeNfc(text: string): Promise<unknown> };
-	let nfc: NfcBridge | undefined;
-	let writeStatus = '';
-	onMount(() => {
-		nfc = (window as unknown as { bebopPos?: NfcBridge }).bebopPos;
-	});
-	async function writeBadge(identifier: string) {
-		writeStatus = t('admin.armPos.badgePresent');
-		try {
-			await nfc?.writeNfc(identifier);
-			writeStatus = t('admin.armPos.badgeWritten');
-		} catch (err) {
-			writeStatus = err instanceof Error ? err.message : String(err);
-		}
-	}
 </script>
 
 <h1 class="text-3xl">{t('admin.armPos.title')}</h1>
 
 <p>{t('admin.armPos.intro')}</p>
-
-{#if form && 'badgeIdentifier' in form && form.badgeIdentifier}
-	<section class="border border-amber-400 bg-amber-50 rounded p-4 flex flex-col gap-2">
-		<p class="font-semibold">{t('admin.armPos.badgeWrite')}</p>
-		<code class="break-all">{form.badgeIdentifier}</code>
-		{#if nfc}
-			<button
-				type="button"
-				class="btn btn-black self-start"
-				on:click={() => form && 'badgeIdentifier' in form && writeBadge(form.badgeIdentifier ?? '')}
-			>
-				{t('admin.armPos.writeBadge')}
-			</button>
-			{#if writeStatus}
-				<p>{writeStatus}</p>
-			{/if}
-		{/if}
-	</section>
-{/if}
 
 <h2 class="text-2xl">{t('admin.armPos.rolesTitle')}</h2>
 <p class="text-sm">{t('admin.armPos.superAdminNote')}</p>
@@ -122,38 +85,28 @@
 					<button type="submit" class="btn btn-red">{t('admin.armPos.clearPin')}</button>
 				</form>
 			{/if}
-			<form method="post" action="?/addBadge">
-				<input type="hidden" name="userId" value={user._id} />
-				<button type="submit" class="btn btn-gray">{t('admin.armPos.addBadge')}</button>
-			</form>
 		</div>
 		{#if form && 'error' in form && form.userId === user._id}
 			<p class="text-red-500 text-sm">{t('admin.armPos.pinInvalid')}</p>
 		{/if}
-		{#each user.badges as badge}
+		{#if user.badge}
 			<div class="flex flex-wrap gap-2 items-center text-sm">
-				<code>{badge.prefix}…</code>
-				<span>{new Date(badge.createdAt).toLocaleDateString($locale)}</span>
-				<span>{badge.suspended ? t('admin.armPos.suspended') : t('admin.armPos.active')}</span>
+				<span>{t('admin.armPos.badge')}</span>
+				<code>{user.badge.prefix}…</code>
+				<span>{new Date(user.badge.createdAt).toLocaleDateString($locale)}</span>
+				<span>{user.badge.suspended ? t('admin.armPos.suspended') : t('admin.armPos.active')}</span>
 				<form method="post" action="?/suspendBadge">
 					<input type="hidden" name="userId" value={user._id} />
-					<input type="hidden" name="badgeId" value={badge._id} />
-					<input type="hidden" name="suspended" value={badge.suspended ? 'false' : 'true'} />
+					<input type="hidden" name="suspended" value={user.badge.suspended ? 'false' : 'true'} />
 					<button type="submit" class="underline">
-						{badge.suspended ? t('admin.armPos.reactivate') : t('admin.armPos.suspend')}
+						{user.badge.suspended ? t('admin.armPos.reactivate') : t('admin.armPos.suspend')}
 					</button>
-				</form>
-				<form method="post" action="?/renewBadge">
-					<input type="hidden" name="userId" value={user._id} />
-					<input type="hidden" name="badgeId" value={badge._id} />
-					<button type="submit" class="underline">{t('admin.armPos.renew')}</button>
 				</form>
 				<form method="post" action="?/removeBadge">
 					<input type="hidden" name="userId" value={user._id} />
-					<input type="hidden" name="badgeId" value={badge._id} />
 					<button type="submit" class="underline text-red-500">{t('admin.armPos.remove')}</button>
 				</form>
 			</div>
-		{/each}
+		{/if}
 	</section>
 {/each}

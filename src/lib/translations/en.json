@@ -2278,8 +2278,7 @@
 		},
 		"armPos": {
 			"title": "ARM PoS",
-			"intro": "What each role may do on a paired terminal, and how each operator signs in on it: a PIN, or an NFC badge.",
-			"badgeWrite": "Write this identifier on the badge with the be-BOP-pos app. It is shown only this once.",
+			"intro": "What each role may do on a paired terminal, and how each operator signs in on it: a PIN, or an NFC badge the super-admin writes from the terminal.",
 			"rolesTitle": "Terminal rights by role",
 			"superAdminNote": "The super-admin has every right.",
 			"operatorsTitle": "Operators",
@@ -2287,13 +2286,11 @@
 			"setPin": "Set a PIN (4 to 12 digits)",
 			"changePin": "Change the PIN (4 to 12 digits)",
 			"clearPin": "Remove the PIN",
-			"addBadge": "Add a badge",
 			"pinInvalid": "A PIN is 4 to 12 digits.",
 			"suspended": "suspended",
 			"active": "active",
 			"reactivate": "Reactivate",
 			"suspend": "Suspend",
-			"renew": "Renew",
 			"remove": "Remove",
 			"actions": {
 				"charge": "Take payments",
@@ -2305,10 +2302,8 @@
 				"zReport": "Z report",
 				"unlock": "Leave locked mode"
 			},
-			"writeBadge": "Write it on the badge",
-			"badgePresent": "Hold the badge against the device…",
-			"badgeWritten": "Badge written.",
-			"generatePin": "Generate"
+			"generatePin": "Generate",
+			"badge": "Badge"
 		},
 		"certification": {
 			"title": "Certification",
@@ -3295,7 +3290,7 @@
 				"invalid": "The amount is not valid.",
 				"unavailable": "This payment method is not available on terminals.",
 				"failed": "The payment could not be created. Try again, or choose another method.",
-				"wrongCredentials": "Wrong PIN, or unknown or suspended badge.",
+				"wrongCredentials": "Wrong PIN or badge.",
 				"notAllowed": "You are not allowed to do this.",
 				"tillClosed": "Session closed: open the session to take payments.",
 				"amountTooLow": "Amount too low, please choose another payment method."
@@ -3309,7 +3304,6 @@
 			"cardNeedsApp": "Card payments are taken with the be-BOP-pos app.",
 			"whoAreYou": "Who is taking payments?",
 			"noOperator": "No operator can sign in yet: give a role terminal rights and a PIN or a badge in ARM PoS.",
-			"orBadge": "or tap your badge",
 			"pin": "PIN",
 			"signIn": "Sign in",
 			"switchOperator": "Switch operator",
@@ -3372,7 +3366,33 @@
 			"menuCharge": "Take a payment",
 			"boltCardSent": "Card read, payment in progress…",
 			"boltCardNotRecognized": "This card is not a Bolt Card.",
-			"boltCardListening": "Or hold a Bolt Card against the back of the device."
+			"boltCardListening": "Or hold a Bolt Card against the back of the device.",
+			"pinOrBadge": "Type your PIN or present your badge.",
+			"presentBadge": "Present your badge.",
+			"badgeAdmin": {
+				"read": "Read a badge",
+				"write": "Write a badge",
+				"erase": "Empty a badge",
+				"present": "Hold the badge against the phone…",
+				"presentAgain": "Hold the badge against the phone again to empty it…",
+				"cancel": "Cancel",
+				"active": "Badge of {alias}, written on {date}: it opens this profile.",
+				"suspended": "Badge of {alias}, written on {date}: suspended, it opens no profile.",
+				"unknown": "This badge opens no profile.",
+				"emptyCard": "This card is empty.",
+				"chooseOperator": "Write a badge for:",
+				"replaces": "Replaces the badge of {date}",
+				"noBadge": "No badge yet",
+				"written": "Badge written: it opens the profile of {alias}.",
+				"revoked": "The badge of {alias} is revoked and the card is empty.",
+				"revokedNotEmptied": "The badge of {alias} is revoked: it opens no profile any more. The card could not be emptied.",
+				"emptied": "The card is empty.",
+				"nfcDisabled": "Switch NFC on in the phone settings.",
+				"nfcUnavailable": "This phone has no NFC.",
+				"notWritable": "This card cannot be written.",
+				"failed": "The badge could not be read or written. Try again.",
+				"appOnly": "Badges are read and written in the be-BOP-pos app."
+			}
 		}
 	},
 	"product": {

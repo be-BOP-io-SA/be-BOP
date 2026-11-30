@@ -2278,8 +2278,7 @@
 		},
 		"armPos": {
 			"title": "ARM PoS",
-			"intro": "Lo que cada rol puede hacer en un terminal vinculado, y cómo se conecta cada operador: un PIN o una credencial NFC.",
-			"badgeWrite": "Escriba este identificador en la credencial con la app be-BOP-pos. Solo se muestra esta vez.",
+			"intro": "Lo que cada rol puede hacer en un terminal vinculado, y cómo se conecta cada operador: un PIN o una credencial NFC que el superadministrador escribe desde el terminal.",
 			"rolesTitle": "Derechos de terminal por rol",
 			"superAdminNote": "El superadministrador tiene todos los derechos.",
 			"operatorsTitle": "Operadores",
@@ -2287,13 +2286,11 @@
 			"setPin": "Definir un PIN (4 a 12 cifras)",
 			"changePin": "Cambiar el PIN (4 a 12 cifras)",
 			"clearPin": "Quitar el PIN",
-			"addBadge": "Añadir una credencial",
 			"pinInvalid": "Un PIN tiene de 4 a 12 cifras.",
 			"suspended": "suspendida",
 			"active": "activa",
 			"reactivate": "Reactivar",
 			"suspend": "Suspender",
-			"renew": "Renovar",
 			"remove": "Quitar",
 			"actions": {
 				"charge": "Cobrar",
@@ -2305,10 +2302,8 @@
 				"zReport": "Informe Z",
 				"unlock": "Salir del modo bloqueado"
 			},
-			"writeBadge": "Escribirlo en la credencial",
-			"badgePresent": "Acerque la credencial al dispositivo…",
-			"badgeWritten": "Credencial escrita.",
-			"generatePin": "Generar"
+			"generatePin": "Generar",
+			"badge": "Credencial"
 		},
 		"certification": {
 			"title": "Certificación",
@@ -3295,7 +3290,7 @@
 				"invalid": "El importe no es válido.",
 				"unavailable": "Este medio de pago no está disponible en los terminales.",
 				"failed": "No se ha podido crear el pago. Inténtelo de nuevo o elija otro medio.",
-				"wrongCredentials": "PIN incorrecto, o credencial desconocida o suspendida.",
+				"wrongCredentials": "PIN o credencial incorrectos.",
 				"notAllowed": "No tiene derecho a hacer esto.",
 				"tillClosed": "Sesión cerrada: abra la sesión para cobrar.",
 				"amountTooLow": "Importe demasiado bajo, elija otro medio de pago."
@@ -3309,7 +3304,6 @@
 			"cardNeedsApp": "El pago con tarjeta se hace con la app be-BOP-pos.",
 			"whoAreYou": "¿Quién cobra?",
 			"noOperator": "Ningún operador puede conectarse todavía: dé derechos de terminal a un rol y un PIN o una credencial en ARM PoS.",
-			"orBadge": "o acerque su credencial",
 			"pin": "PIN",
 			"signIn": "Entrar",
 			"switchOperator": "Cambiar de operador",
@@ -3372,7 +3366,33 @@
 			"menuCharge": "Cobrar",
 			"boltCardSent": "Tarjeta leída, pago en curso…",
 			"boltCardNotRecognized": "Esta tarjeta no es una tarjeta Bolt.",
-			"boltCardListening": "O acerque una tarjeta Bolt a la parte trasera del dispositivo."
+			"boltCardListening": "O acerque una tarjeta Bolt a la parte trasera del dispositivo.",
+			"pinOrBadge": "Escriba su PIN o acerque su credencial.",
+			"presentBadge": "Acerque su credencial.",
+			"badgeAdmin": {
+				"read": "Leer una credencial",
+				"write": "Escribir una credencial",
+				"erase": "Vaciar una credencial",
+				"present": "Acerque la credencial al teléfono…",
+				"presentAgain": "Acerque de nuevo la credencial al teléfono para vaciarla…",
+				"cancel": "Cancelar",
+				"active": "Credencial de {alias}, escrita el {date}: abre este perfil.",
+				"suspended": "Credencial de {alias}, escrita el {date}: suspendida, no abre ningún perfil.",
+				"unknown": "Esta credencial no abre ningún perfil.",
+				"emptyCard": "Esta tarjeta está vacía.",
+				"chooseOperator": "Escribir una credencial para:",
+				"replaces": "Reemplaza la credencial del {date}",
+				"noBadge": "Todavía sin credencial",
+				"written": "Credencial escrita: abre el perfil de {alias}.",
+				"revoked": "La credencial de {alias} está revocada y la tarjeta está vacía.",
+				"revokedNotEmptied": "La credencial de {alias} está revocada: ya no abre ningún perfil. No se pudo vaciar la tarjeta.",
+				"emptied": "La tarjeta está vacía.",
+				"nfcDisabled": "Active el NFC en los ajustes del teléfono.",
+				"nfcUnavailable": "Este teléfono no tiene NFC.",
+				"notWritable": "Esta tarjeta no se puede escribir.",
+				"failed": "No se pudo leer ni escribir la credencial. Inténtelo de nuevo.",
+				"appOnly": "Las credenciales se leen y se escriben en la app be-BOP-pos."
+			}
 		}
 	},
 	"product": {

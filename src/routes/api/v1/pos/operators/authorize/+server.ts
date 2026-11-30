@@ -10,8 +10,8 @@ import { POS_ACTIONS } from '$lib/types/PosAction';
 export const OPTIONS: RequestHandler = apiV1OptionsHandler;
 
 /**
- * Whether the operator behind a badge, or a PIN, may take an action: leaving the locked service
- * mode, or a manager's badge allowing what the signed-in operator may not.
+ * Whether an operator may take an action: leaving the locked service mode, or a manager allowing
+ * what the signed-in operator may not. The operator is named, and proves it with a PIN or a badge.
  */
 export const POST: RequestHandler = apiV1Handler(async (event) => {
 	const apiKeyOrError = await requireApiKey(event, 'pos:read');
@@ -21,7 +21,11 @@ export const POST: RequestHandler = apiV1Handler(async (event) => {
 
 	const parsed = z
 		.union([
-			z.object({ action: z.enum(POS_ACTIONS), badge: z.string().min(1).max(100) }),
+			z.object({
+				action: z.enum(POS_ACTIONS),
+				operatorId: z.string().refine((id) => ObjectId.isValid(id)),
+				badge: z.string().min(1).max(100)
+			}),
 			z.object({
 				action: z.enum(POS_ACTIONS),
 				operatorId: z.string().refine((id) => ObjectId.isValid(id)),
@@ -30,19 +34,16 @@ export const POST: RequestHandler = apiV1Handler(async (event) => {
 		])
 		.safeParse(await event.request.json().catch(() => null));
 	if (!parsed.success) {
-		return apiError(
-			400,
-			'VALIDATION_ERROR',
-			'Send an action with a badge, or an operatorId and a pin'
-		);
+		return apiError(400, 'VALIDATION_ERROR', 'Send an action, an operatorId, and a pin or a badge');
 	}
 
+	const operatorId = new ObjectId(parsed.data.operatorId);
 	const operator =
 		'badge' in parsed.data
-			? await operatorFromBadge(parsed.data.badge)
-			: await operatorFromPin(new ObjectId(parsed.data.operatorId), parsed.data.pin);
+			? await operatorFromBadge(operatorId, parsed.data.badge)
+			: await operatorFromPin(operatorId, parsed.data.pin);
 	if (!operator) {
-		return apiError(401, 'UNAUTHORIZED', 'Unknown or suspended badge, or wrong PIN');
+		return apiError(401, 'UNAUTHORIZED', 'Wrong PIN, or not the badge of this operator');
 	}
 	if (!operator.actions.includes(parsed.data.action)) {
 		return apiError(403, 'FORBIDDEN', `This operator may not ${parsed.data.action}`);

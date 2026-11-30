@@ -281,7 +281,7 @@ const indexes: Array<[Collection<any>, IndexSpecification, CreateIndexesOptions?
 	[collections.posPayments, { externalRef: 1 }],
 	[collections.posOperatorSessions, { tokenHash: 1 }, { unique: true }],
 	[collections.posOperatorSessions, { lastSeenAt: 1 }, { expireAfterSeconds: 24 * 60 * 60 }],
-	[collections.users, { 'posBadges.hash': 1 }, { sparse: true }],
+	[collections.users, { 'posBadge.hash': 1 }, { sparse: true }],
 	[collections.orderTabs, { slug: 1 }, { unique: true }],
 	[collections.pendingZaps, { processedAt: 1 }],
 	[collections.pendingZaps, { invoiceId: 1 }, { unique: true }],

@@ -76,19 +76,22 @@
 	// Continue skips the tip: going back from the reference then returns to the amount.
 	let tipSkipped = !retry?.tip;
 
-	// Lock screen (arm-pos): the operator picks their name, then types their PIN, or taps a badge.
+	// Lock screen (arm-pos): the operator picks their name, then gives their PIN or their badge.
 	let operatorId = '';
 	let pinDigits = '';
 	let badgeForm: HTMLFormElement;
 	let badgeInput: HTMLInputElement;
-	// The be-BOP-pos app listens for NFC only while the page defines this, and calls it with each
-	// badge read: so it exists on the locked screen only, and NFC stays off everywhere else.
+	// The be-BOP-pos app listens for a badge only while the page defines this, and calls it with each
+	// badge read: so it exists once an operator with a badge is chosen on the locked screen.
 	type TerminalHooks = { bebopTerminal?: { badge?: (identifier: string) => void } };
 	let mounted = false;
 	onMount(() => (mounted = true));
+	$: chosenOperator =
+		data.paired && data.locked ? data.operators.find((o) => o.id === operatorId) : undefined;
+	$: badgeHint = chosenOperator?.hasPin ? 'pos.terminal.pinOrBadge' : 'pos.terminal.presentBadge';
 	$: if (mounted) {
 		const hooks = window as unknown as TerminalHooks;
-		if (data.paired && data.locked) {
+		if (chosenOperator?.hasBadge) {
 			hooks.bebopTerminal = {
 				badge(identifier: string) {
 					if (badgeForm) {
@@ -135,6 +138,7 @@
 		<TerminalBrand server={data.server} />
 		<p class="text-sm opacity-70">{data.deviceName}</p>
 		<form method="post" action="?/unlock" bind:this={badgeForm} class="hidden" use:enhance>
+			<input type="hidden" name="operatorId" value={operatorId} />
 			<input type="hidden" name="badge" bind:this={badgeInput} />
 		</form>
 		{#if form?.error}
@@ -160,7 +164,6 @@
 			{:else}
 				<p class="text-center">{t('pos.terminal.noOperator')}</p>
 			{/if}
-			<p class="text-sm opacity-70">{t('pos.terminal.orBadge')}</p>
 		{:else}
 			<form
 				method="post"
@@ -168,32 +171,37 @@
 				class="flex flex-col items-center gap-4 w-full max-w-sm"
 				use:enhance
 			>
-				<p class="text-xl">{data.operators.find((o) => o.id === operatorId)?.alias}</p>
+				<p class="text-xl">{chosenOperator?.alias}</p>
+				{#if chosenOperator?.hasBadge}
+					<p class="text-sm opacity-70">{t(badgeHint)}</p>
+				{/if}
 				<input type="hidden" name="operatorId" value={operatorId} />
 				<input type="hidden" name="pin" value={pinDigits} />
-				<output class="text-4xl tracking-widest" aria-label={t('pos.terminal.pin')}>
-					{'•'.repeat(pinDigits.length) || '—'}
-				</output>
-				<div class="grid grid-cols-3 gap-3 w-full">
-					{#each KEYS as key}
-						<button
-							type="button"
-							class="btn pos-key text-2xl py-4"
-							on:click={() => pressPin(key)}
-							disabled={key === '00'}
-							aria-label={key === 'erase' ? t('pos.terminal.erase') : key}
-						>
-							{key === 'erase' ? '⌫' : key === '00' ? '' : key}
-						</button>
-					{/each}
-				</div>
-				<button
-					type="submit"
-					class="btn pos-cta disabled:opacity-30 w-full text-xl py-4"
-					disabled={pinDigits.length < 4}
-				>
-					{t('pos.terminal.signIn')}
-				</button>
+				{#if chosenOperator?.hasPin}
+					<output class="text-4xl tracking-widest" aria-label={t('pos.terminal.pin')}>
+						{'•'.repeat(pinDigits.length) || '—'}
+					</output>
+					<div class="grid grid-cols-3 gap-3 w-full">
+						{#each KEYS as key}
+							<button
+								type="button"
+								class="btn pos-key text-2xl py-4"
+								on:click={() => pressPin(key)}
+								disabled={key === '00'}
+								aria-label={key === 'erase' ? t('pos.terminal.erase') : key}
+							>
+								{key === 'erase' ? '⌫' : key === '00' ? '' : key}
+							</button>
+						{/each}
+					</div>
+					<button
+						type="submit"
+						class="btn pos-cta disabled:opacity-30 w-full text-xl py-4"
+						disabled={pinDigits.length < 4}
+					>
+						{t('pos.terminal.signIn')}
+					</button>
+				{/if}
 				<button type="button" class="underline" on:click={() => (operatorId = '')}>
 					{t('pos.terminal.back')}
 				</button>

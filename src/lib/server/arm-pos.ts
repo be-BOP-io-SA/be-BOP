@@ -8,7 +8,8 @@ import type { User } from '$lib/types/User';
 
 /**
  * arm-pos: who may do what on a paired terminal. Operators are be-BOP users; their role says which
- * terminal actions they may take, and they sign in on the terminal with a PIN or an NFC badge.
+ * terminal actions they may take. On the terminal they pick their name, then type their PIN or
+ * present their NFC badge.
  */
 
 /** A PIN is typed on the terminal's keypad: digits only. */
@@ -23,7 +24,15 @@ const SESSION_IDLE_MS = 12 * 60 * 60 * 1000;
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
-export type PosOperator = { _id: ObjectId; alias: string; actions: PosAction[] };
+export type PosOperator = {
+	_id: ObjectId;
+	alias: string;
+	actions: PosAction[];
+	/** Only the super-admin reads, writes and empties badges on a terminal. */
+	superAdmin: boolean;
+	hasPin: boolean;
+	hasBadge: boolean;
+};
 
 async function operatorOf(user: User & { _id: ObjectId }): Promise<PosOperator | null> {
 	if (user.disabled || user.roleId === CUSTOMER_ROLE_ID) {
@@ -36,7 +45,14 @@ async function operatorOf(user: User & { _id: ObjectId }): Promise<PosOperator |
 	if (!actions.length) {
 		return null;
 	}
-	return { _id: user._id, alias: user.alias || user.login, actions };
+	return {
+		_id: user._id,
+		alias: user.alias || user.login,
+		actions,
+		superAdmin: user.roleId === SUPER_ADMIN_ROLE_ID,
+		hasPin: !!user.posPin,
+		hasBadge: !!user.posBadge && !user.posBadge.suspendedAt
+	};
 }
 
 /** The users who may sign in on a terminal: a PoS action through their role, and a PIN or a badge. */
@@ -45,11 +61,28 @@ export async function terminalOperators(): Promise<PosOperator[]> {
 		.find({
 			roleId: { $ne: CUSTOMER_ROLE_ID },
 			disabled: { $ne: true },
-			$or: [{ posPin: { $exists: true } }, { 'posBadges.0': { $exists: true } }]
+			$or: [{ posPin: { $exists: true } }, { posBadge: { $exists: true } }]
 		})
 		.toArray();
 	const operators = await Promise.all(users.map(operatorOf));
 	return operators.filter((operator): operator is PosOperator => !!operator);
+}
+
+export type BadgeCandidate = PosOperator & { badgeWrittenAt: Date | null };
+
+/** The users a badge can be written for: a PoS action through their role, PIN or not. */
+export async function badgeCandidates(): Promise<BadgeCandidate[]> {
+	const users = await collections.users
+		.find({ roleId: { $ne: CUSTOMER_ROLE_ID }, disabled: { $ne: true } })
+		.sort({ alias: 1, login: 1 })
+		.toArray();
+	const candidates = await Promise.all(
+		users.map(async (user) => {
+			const operator = await operatorOf(user);
+			return operator && { ...operator, badgeWrittenAt: user.posBadge?.createdAt ?? null };
+		})
+	);
+	return candidates.filter((candidate): candidate is BadgeCandidate => !!candidate);
 }
 
 export function isValidPin(pin: string): boolean {
@@ -70,8 +103,8 @@ export async function setPosPin(userId: ObjectId, pin: string | null): Promise<v
 	);
 }
 
-/** A new badge content, drawn evenly from the badge alphabet. */
-function newBadgeIdentifier(): string {
+/** A new badge content, drawn evenly from the badge alphabet; stored once written on a card. */
+export function newBadgeIdentifier(): string {
 	let identifier = '';
 	while (identifier.length < NEW_BADGE_LENGTH) {
 		for (const byte of randomBytes(NEW_BADGE_LENGTH)) {
@@ -84,57 +117,60 @@ function newBadgeIdentifier(): string {
 	return identifier;
 }
 
-/** A new badge: its identifier is shown once, for the app to write on the badge. */
-export async function addPosBadge(userId: ObjectId): Promise<string> {
-	const identifier = newBadgeIdentifier();
+export function isValidBadge(identifier: string): boolean {
+	return BADGE_PATTERN.test(identifier);
+}
+
+/** Gives the operator the badge just written on a card: their previous card stops working. */
+export async function setPosBadge(userId: ObjectId, identifier: string): Promise<void> {
+	if (!isValidBadge(identifier)) {
+		throw new Error('A badge is 64 letters and digits');
+	}
 	await collections.users.updateOne(
 		{ _id: userId },
 		{
-			$push: {
-				posBadges: {
-					_id: new ObjectId(),
+			$set: {
+				posBadge: {
 					hash: sha256(identifier),
 					prefix: identifier.slice(0, PREFIX_LENGTH),
 					createdAt: new Date()
-				}
+				},
+				updatedAt: new Date()
 			}
 		}
 	);
-	return identifier;
 }
 
-/** Gives a badge a new identifier, to write on it again: the old one stops working. */
-export async function renewPosBadge(userId: ObjectId, badgeId: ObjectId): Promise<string> {
-	const identifier = newBadgeIdentifier();
+export async function setPosBadgeSuspended(userId: ObjectId, suspended: boolean): Promise<void> {
 	await collections.users.updateOne(
-		{ _id: userId, 'posBadges._id': badgeId },
-		{
-			$set: {
-				'posBadges.$.hash': sha256(identifier),
-				'posBadges.$.prefix': identifier.slice(0, PREFIX_LENGTH),
-				'posBadges.$.createdAt': new Date()
-			},
-			$unset: { 'posBadges.$.suspendedAt': 1 }
-		}
-	);
-	return identifier;
-}
-
-export async function setPosBadgeSuspended(
-	userId: ObjectId,
-	badgeId: ObjectId,
-	suspended: boolean
-): Promise<void> {
-	await collections.users.updateOne(
-		{ _id: userId, 'posBadges._id': badgeId },
+		{ _id: userId, posBadge: { $exists: true } },
 		suspended
-			? { $set: { 'posBadges.$.suspendedAt': new Date() } }
-			: { $unset: { 'posBadges.$.suspendedAt': 1 } }
+			? { $set: { 'posBadge.suspendedAt': new Date() } }
+			: { $unset: { 'posBadge.suspendedAt': 1 } }
 	);
 }
 
-export async function removePosBadge(userId: ObjectId, badgeId: ObjectId): Promise<void> {
-	await collections.users.updateOne({ _id: userId }, { $pull: { posBadges: { _id: badgeId } } });
+export async function removePosBadge(userId: ObjectId): Promise<void> {
+	await collections.users.updateOne({ _id: userId }, { $unset: { posBadge: 1 } });
+}
+
+/** Whose badge a card holds, for the super-admin to check it. */
+export async function badgeOwner(
+	identifier: string
+): Promise<{ userId: ObjectId; alias: string; writtenAt: Date; suspended: boolean } | null> {
+	if (!isValidBadge(identifier)) {
+		return null;
+	}
+	const user = await collections.users.findOne({ 'posBadge.hash': sha256(identifier) });
+	if (!user?.posBadge) {
+		return null;
+	}
+	return {
+		userId: user._id,
+		alias: user.alias || user.login,
+		writtenAt: user.posBadge.createdAt,
+		suspended: !!user.posBadge.suspendedAt
+	};
 }
 
 export async function operatorFromPin(userId: ObjectId, pin: string): Promise<PosOperator | null> {
@@ -145,14 +181,16 @@ export async function operatorFromPin(userId: ObjectId, pin: string): Promise<Po
 	return operatorOf(user);
 }
 
-export async function operatorFromBadge(identifier: string): Promise<PosOperator | null> {
-	if (!BADGE_PATTERN.test(identifier)) {
+/** The badge stands for the password of the operator chosen first: it opens no other profile. */
+export async function operatorFromBadge(
+	userId: ObjectId,
+	identifier: string
+): Promise<PosOperator | null> {
+	if (!isValidBadge(identifier)) {
 		return null;
 	}
-	const hash = sha256(identifier);
-	const user = await collections.users.findOne({ 'posBadges.hash': hash });
-	const badge = user?.posBadges?.find((b) => b.hash === hash);
-	if (!user || !badge || badge.suspendedAt) {
+	const user = await collections.users.findOne({ _id: userId });
+	if (!user?.posBadge || user.posBadge.suspendedAt || user.posBadge.hash !== sha256(identifier)) {
 		return null;
 	}
 	return operatorOf(user);

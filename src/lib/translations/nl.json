@@ -2278,8 +2278,7 @@
 		},
 		"armPos": {
 			"title": "ARM PoS",
-			"intro": "Wat elke rol op een gekoppelde terminal mag, en hoe elke medewerker inlogt: met een pincode of een NFC-badge.",
-			"badgeWrite": "Schrijf deze code met de app be-BOP-pos op de badge. Hij wordt alleen deze keer getoond.",
+			"intro": "Wat elke rol op een gekoppelde terminal mag, en hoe elke medewerker inlogt: met een pincode of met een NFC-badge die de superbeheerder vanaf de terminal beschrijft.",
 			"rolesTitle": "Terminalrechten per rol",
 			"superAdminNote": "De super-admin heeft alle rechten.",
 			"operatorsTitle": "Medewerkers",
@@ -2287,13 +2286,11 @@
 			"setPin": "Pincode instellen (4 tot 12 cijfers)",
 			"changePin": "Pincode wijzigen (4 tot 12 cijfers)",
 			"clearPin": "Pincode verwijderen",
-			"addBadge": "Badge toevoegen",
 			"pinInvalid": "Een pincode heeft 4 tot 12 cijfers.",
 			"suspended": "geblokkeerd",
 			"active": "actief",
 			"reactivate": "Opnieuw activeren",
 			"suspend": "Blokkeren",
-			"renew": "Vernieuwen",
 			"remove": "Verwijderen",
 			"actions": {
 				"charge": "Afrekenen",
@@ -2305,10 +2302,8 @@
 				"zReport": "Z-rapport",
 				"unlock": "Vergrendelde modus verlaten"
 			},
-			"writeBadge": "Op de badge schrijven",
-			"badgePresent": "Houd de badge tegen het toestel…",
-			"badgeWritten": "Badge geschreven.",
-			"generatePin": "Genereren"
+			"generatePin": "Genereren",
+			"badge": "Badge"
 		},
 		"certification": {
 			"title": "Certificering",
@@ -3295,7 +3290,7 @@
 				"invalid": "Het bedrag is ongeldig.",
 				"unavailable": "Deze betaalmethode is niet beschikbaar op terminals.",
 				"failed": "De betaling kon niet worden aangemaakt. Probeer het opnieuw of kies een andere methode.",
-				"wrongCredentials": "Verkeerde pincode, of onbekende of geblokkeerde badge.",
+				"wrongCredentials": "Verkeerde pincode of badge.",
 				"notAllowed": "U mag dit niet doen.",
 				"tillClosed": "Sessie afgesloten: open de sessie om te betalen.",
 				"amountTooLow": "Bedrag te laag, kies een andere betaalmethode."
@@ -3309,7 +3304,6 @@
 			"cardNeedsApp": "Kaartbetalingen gaan via de app be-BOP-pos.",
 			"whoAreYou": "Wie rekent af?",
 			"noOperator": "Nog geen enkele medewerker kan inloggen: geef een rol terminalrechten en een pincode of badge in ARM PoS.",
-			"orBadge": "of houd uw badge tegen het toestel",
 			"pin": "Pincode",
 			"signIn": "Inloggen",
 			"switchOperator": "Andere medewerker",
@@ -3372,7 +3366,33 @@
 			"menuCharge": "Betalen",
 			"boltCardSent": "Kaart gelezen, betaling bezig…",
 			"boltCardNotRecognized": "Deze kaart is geen Bolt Card.",
-			"boltCardListening": "Of houd een Bolt Card tegen de achterkant van het toestel."
+			"boltCardListening": "Of houd een Bolt Card tegen de achterkant van het toestel.",
+			"pinOrBadge": "Typ uw pincode of houd uw badge tegen het toestel.",
+			"presentBadge": "Houd uw badge tegen het toestel.",
+			"badgeAdmin": {
+				"read": "Badge lezen",
+				"write": "Badge beschrijven",
+				"erase": "Badge leegmaken",
+				"present": "Houd de badge tegen het toestel…",
+				"presentAgain": "Houd de badge opnieuw tegen het toestel om hem leeg te maken…",
+				"cancel": "Annuleren",
+				"active": "Badge van {alias}, beschreven op {date}: hij opent dit profiel.",
+				"suspended": "Badge van {alias}, beschreven op {date}: geblokkeerd, hij opent geen profiel.",
+				"unknown": "Deze badge opent geen profiel.",
+				"emptyCard": "Deze kaart is leeg.",
+				"chooseOperator": "Badge beschrijven voor:",
+				"replaces": "Vervangt de badge van {date}",
+				"noBadge": "Nog geen badge",
+				"written": "Badge beschreven: hij opent het profiel van {alias}.",
+				"revoked": "De badge van {alias} is ingetrokken en de kaart is leeg.",
+				"revokedNotEmptied": "De badge van {alias} is ingetrokken: hij opent geen profiel meer. De kaart kon niet worden leeggemaakt.",
+				"emptied": "De kaart is leeg.",
+				"nfcDisabled": "Zet NFC aan in de instellingen van het toestel.",
+				"nfcUnavailable": "Dit toestel heeft geen NFC.",
+				"notWritable": "Deze kaart kan niet worden beschreven.",
+				"failed": "De badge kon niet worden gelezen of beschreven. Probeer het opnieuw.",
+				"appOnly": "Badges worden gelezen en beschreven in de app be-BOP-pos."
+			}
 		}
 	},
 	"product": {

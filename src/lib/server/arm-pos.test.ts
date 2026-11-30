@@ -3,12 +3,14 @@ import { ObjectId } from 'mongodb';
 import { cleanDb } from './test-utils';
 import { collections } from './database';
 import {
-	addPosBadge,
+	badgeOwner,
+	newBadgeIdentifier,
 	openOperatorSession,
 	operatorFromBadge,
 	operatorFromPin,
 	operatorOfSession,
-	renewPosBadge,
+	removePosBadge,
+	setPosBadge,
 	setPosBadgeSuspended,
 	setPosPin
 } from './arm-pos';
@@ -43,20 +45,32 @@ describe('arm-pos', () => {
 		expect(await operatorFromPin(userId, '4321')).toBeNull();
 	});
 
-	it('stops a renewed or suspended badge from signing in', async () => {
-		const first = await addPosBadge(userId);
-		expect((await operatorFromBadge(first))?.alias).toBe('Alice');
+	it('opens only the profile of its operator with a badge', async () => {
+		const badge = newBadgeIdentifier();
+		await setPosBadge(userId, badge);
 
-		const badgeId = (await collections.users.findOne({ _id: userId }))?.posBadges?.[0]._id;
-		if (!badgeId) {
-			throw new Error('badge not stored');
-		}
-		const renewed = await renewPosBadge(userId, badgeId);
-		expect(await operatorFromBadge(first)).toBeNull();
-		expect(await operatorFromBadge(renewed)).not.toBeNull();
+		expect((await operatorFromBadge(userId, badge))?.alias).toBe('Alice');
+		expect(await operatorFromBadge(new ObjectId(), badge)).toBeNull();
+		expect((await badgeOwner(badge))?.alias).toBe('Alice');
+	});
 
-		await setPosBadgeSuspended(userId, badgeId, true);
-		expect(await operatorFromBadge(renewed)).toBeNull();
+	it('stops a replaced, suspended or removed badge from signing in', async () => {
+		const first = newBadgeIdentifier();
+		await setPosBadge(userId, first);
+		const second = newBadgeIdentifier();
+		await setPosBadge(userId, second);
+		expect(await operatorFromBadge(userId, first)).toBeNull();
+		expect(await badgeOwner(first)).toBeNull();
+		expect(await operatorFromBadge(userId, second)).not.toBeNull();
+
+		await setPosBadgeSuspended(userId, true);
+		expect(await operatorFromBadge(userId, second)).toBeNull();
+		expect((await badgeOwner(second))?.suspended).toBe(true);
+
+		await setPosBadgeSuspended(userId, false);
+		await removePosBadge(userId);
+		expect(await operatorFromBadge(userId, second)).toBeNull();
+		expect(await badgeOwner(second)).toBeNull();
 	});
 
 	it('keeps an operator session to the terminal it was opened on', async () => {

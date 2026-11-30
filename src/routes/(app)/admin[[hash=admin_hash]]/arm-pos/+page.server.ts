@@ -2,18 +2,14 @@ import { error, fail } from '@sveltejs/kit';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { collections } from '$lib/server/database';
-import {
-	addPosBadge,
-	isValidPin,
-	removePosBadge,
-	renewPosBadge,
-	setPosBadgeSuspended,
-	setPosPin
-} from '$lib/server/arm-pos';
+import { isValidPin, removePosBadge, setPosBadgeSuspended, setPosPin } from '$lib/server/arm-pos';
 import { POS_ACTIONS, type PosAction } from '$lib/types/PosAction';
 import { CUSTOMER_ROLE_ID, SUPER_ADMIN_ROLE_ID } from '$lib/types/User';
 
-/** arm-pos: the terminal rights of each role, and how each operator signs in on a terminal. */
+/**
+ * arm-pos: the terminal rights of each role, and how each operator signs in on a terminal. Badges
+ * are written on a terminal by the super-admin: here they are only suspended or removed.
+ */
 export async function load() {
 	const [roles, users] = await Promise.all([
 		collections.roles.find({ _id: { $nin: [CUSTOMER_ROLE_ID, SUPER_ADMIN_ROLE_ID] } }).toArray(),
@@ -36,12 +32,13 @@ export async function load() {
 			roleId: user.roleId,
 			disabled: !!user.disabled,
 			hasPin: !!user.posPin,
-			badges: (user.posBadges ?? []).map((badge) => ({
-				_id: badge._id.toHexString(),
-				prefix: badge.prefix,
-				createdAt: badge.createdAt,
-				suspended: !!badge.suspendedAt
-			}))
+			badge: user.posBadge
+				? {
+						prefix: user.posBadge.prefix,
+						createdAt: user.posBadge.createdAt,
+						suspended: !!user.posBadge.suspendedAt
+				  }
+				: null
 		}))
 	};
 }
@@ -85,29 +82,12 @@ export const actions = {
 		await setPosPin(objectId((await request.formData()).get('userId')), null);
 	},
 
-	async addBadge({ request }) {
-		const userId = objectId((await request.formData()).get('userId'));
-		return { badgeIdentifier: await addPosBadge(userId), userId: userId.toHexString() };
-	},
-
-	async renewBadge({ request }) {
-		const data = await request.formData();
-		const userId = objectId(data.get('userId'));
-		const identifier = await renewPosBadge(userId, objectId(data.get('badgeId')));
-		return { badgeIdentifier: identifier, userId: userId.toHexString() };
-	},
-
 	async suspendBadge({ request }) {
 		const data = await request.formData();
-		await setPosBadgeSuspended(
-			objectId(data.get('userId')),
-			objectId(data.get('badgeId')),
-			data.get('suspended') === 'true'
-		);
+		await setPosBadgeSuspended(objectId(data.get('userId')), data.get('suspended') === 'true');
 	},
 
 	async removeBadge({ request }) {
-		const data = await request.formData();
-		await removePosBadge(objectId(data.get('userId')), objectId(data.get('badgeId')));
+		await removePosBadge(objectId((await request.formData()).get('userId')));
 	}
 };

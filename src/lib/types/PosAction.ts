@@ -14,11 +14,11 @@ export const POS_ACTIONS = [
 ] as const;
 export type PosAction = (typeof POS_ACTIONS)[number];
 
+/** The one badge of an operator: a new one replaces it, and the card that held it stops working. */
 export interface PosBadge {
-	_id: import('mongodb').ObjectId;
 	/** SHA-256 of the identifier written on the badge; the identifier itself is never stored. */
 	hash: string;
-	/** The start of the identifier, to tell badges apart. */
+	/** The start of the identifier, to recognize the badge. */
 	prefix: string;
 	createdAt: Date;
 	suspendedAt?: Date;

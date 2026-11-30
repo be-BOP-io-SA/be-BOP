@@ -15,6 +15,7 @@
 	import IconInfo from '~icons/ant-design/info-circle-outlined';
 	import IconList from '~icons/ant-design/unordered-list-outlined';
 	import IconSwitch from '~icons/ant-design/user-switch-outlined';
+	import IconBadge from '~icons/ant-design/idcard-outlined';
 
 	export let data;
 
@@ -101,6 +102,12 @@
 		{#if data.menu.statusTicket}
 			<a href="{HOME}/x" class={link}>
 				<span class="grow text-left">{t('pos.terminal.xTitle')}</span>
+			</a>
+		{/if}
+		{#if data.menu.badges}
+			<a href="{HOME}/badges" class={link}>
+				<IconBadge class="w-6 h-6" />
+				<span class="grow text-left">{t('pos.terminal.badges')}</span>
 			</a>
 		{/if}
 		<a href="{HOME}/payments" class={link}>

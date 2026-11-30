@@ -2278,8 +2278,7 @@
 		},
 		"armPos": {
 			"title": "ARM PoS",
-			"intro": "Was jede Rolle auf einem gekoppelten Terminal darf und wie sich jeder Bediener dort anmeldet: mit PIN oder NFC-Badge.",
-			"badgeWrite": "Schreiben Sie diese Kennung mit der App be-BOP-pos auf den Badge. Sie wird nur dieses eine Mal angezeigt.",
+			"intro": "Was jede Rolle auf einem gekoppelten Terminal darf und wie sich jeder Bediener dort anmeldet: mit PIN oder mit einem NFC-Badge, den der Super-Admin am Terminal beschreibt.",
 			"rolesTitle": "Terminalrechte nach Rolle",
 			"superAdminNote": "Der Super-Admin hat alle Rechte.",
 			"operatorsTitle": "Bediener",
@@ -2287,13 +2286,11 @@
 			"setPin": "PIN festlegen (4 bis 12 Ziffern)",
 			"changePin": "PIN ändern (4 bis 12 Ziffern)",
 			"clearPin": "PIN entfernen",
-			"addBadge": "Badge hinzufügen",
 			"pinInvalid": "Eine PIN hat 4 bis 12 Ziffern.",
 			"suspended": "gesperrt",
 			"active": "aktiv",
 			"reactivate": "Reaktivieren",
 			"suspend": "Sperren",
-			"renew": "Erneuern",
 			"remove": "Entfernen",
 			"actions": {
 				"charge": "Kassieren",
@@ -2305,10 +2302,8 @@
 				"zReport": "Z-Bericht",
 				"unlock": "Gesperrten Modus verlassen"
 			},
-			"writeBadge": "Auf den Badge schreiben",
-			"badgePresent": "Halten Sie den Badge an das Gerät…",
-			"badgeWritten": "Badge geschrieben.",
-			"generatePin": "Generieren"
+			"generatePin": "Generieren",
+			"badge": "Badge"
 		},
 		"certification": {
 			"title": "Zertifizierung",
@@ -3295,7 +3290,7 @@
 				"invalid": "Der Betrag ist ungültig.",
 				"unavailable": "Diese Zahlungsart ist auf Terminals nicht verfügbar.",
 				"failed": "Die Zahlung konnte nicht erstellt werden. Versuchen Sie es erneut oder wählen Sie eine andere Zahlungsart.",
-				"wrongCredentials": "Falsche PIN oder unbekannter bzw. gesperrter Badge.",
+				"wrongCredentials": "Falsche PIN oder falscher Badge.",
 				"notAllowed": "Dazu sind Sie nicht berechtigt.",
 				"tillClosed": "Sitzung beendet: Öffnen Sie die Sitzung, um zu kassieren.",
 				"amountTooLow": "Betrag zu niedrig, bitte wählen Sie eine andere Zahlungsart."
@@ -3309,7 +3304,6 @@
 			"cardNeedsApp": "Kartenzahlungen erfolgen mit der App be-BOP-pos.",
 			"whoAreYou": "Wer kassiert?",
 			"noOperator": "Noch kann sich kein Bediener anmelden: Geben Sie einer Rolle Terminalrechte und eine PIN oder einen Badge in ARM PoS.",
-			"orBadge": "oder halten Sie Ihren Badge an",
 			"pin": "PIN",
 			"signIn": "Anmelden",
 			"switchOperator": "Bediener wechseln",
@@ -3372,7 +3366,33 @@
 			"menuCharge": "Kassieren",
 			"boltCardSent": "Karte gelesen, Zahlung läuft…",
 			"boltCardNotRecognized": "Diese Karte ist keine Bolt Card.",
-			"boltCardListening": "Oder eine Bolt Card an die Rückseite des Geräts halten."
+			"boltCardListening": "Oder eine Bolt Card an die Rückseite des Geräts halten.",
+			"pinOrBadge": "Geben Sie Ihre PIN ein oder halten Sie Ihren Badge an.",
+			"presentBadge": "Halten Sie Ihren Badge an.",
+			"badgeAdmin": {
+				"read": "Badge lesen",
+				"write": "Badge beschreiben",
+				"erase": "Badge leeren",
+				"present": "Halten Sie den Badge an das Telefon…",
+				"presentAgain": "Halten Sie den Badge erneut an das Telefon, um ihn zu leeren…",
+				"cancel": "Abbrechen",
+				"active": "Badge von {alias}, beschrieben am {date}: Er öffnet dieses Profil.",
+				"suspended": "Badge von {alias}, beschrieben am {date}: gesperrt, er öffnet kein Profil.",
+				"unknown": "Dieser Badge öffnet kein Profil.",
+				"emptyCard": "Diese Karte ist leer.",
+				"chooseOperator": "Badge beschreiben für:",
+				"replaces": "Ersetzt den Badge vom {date}",
+				"noBadge": "Noch kein Badge",
+				"written": "Badge beschrieben: Er öffnet das Profil von {alias}.",
+				"revoked": "Der Badge von {alias} ist widerrufen und die Karte ist leer.",
+				"revokedNotEmptied": "Der Badge von {alias} ist widerrufen: Er öffnet kein Profil mehr. Die Karte konnte nicht geleert werden.",
+				"emptied": "Die Karte ist leer.",
+				"nfcDisabled": "Schalten Sie NFC in den Einstellungen des Telefons ein.",
+				"nfcUnavailable": "Dieses Telefon hat kein NFC.",
+				"notWritable": "Diese Karte kann nicht beschrieben werden.",
+				"failed": "Der Badge konnte nicht gelesen oder beschrieben werden. Versuchen Sie es erneut.",
+				"appOnly": "Badges werden in der App be-BOP-pos gelesen und beschrieben."
+			}
 		}
 	},
 	"product": {

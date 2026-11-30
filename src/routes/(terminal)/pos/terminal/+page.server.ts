@@ -55,7 +55,9 @@ export async function load(event) {
 			cardConfigured: terminalPaymentMethods().includes('card'),
 			operators: (await terminalOperators()).map((o) => ({
 				id: o._id.toHexString(),
-				alias: o.alias
+				alias: o.alias,
+				hasPin: o.hasPin,
+				hasBadge: o.hasBadge
 			}))
 		};
 	}
@@ -122,11 +124,12 @@ export const actions = {
 		const operatorId = String(data.get('operatorId') ?? '');
 		const pin = String(data.get('pin') ?? '');
 		const badge = String(data.get('badge') ?? '');
-		const operator = badge
-			? await operatorFromBadge(badge)
-			: ObjectId.isValid(operatorId)
-			? await operatorFromPin(new ObjectId(operatorId), pin)
-			: null;
+		// The operator is chosen first; the badge, or the PIN, stands for their password.
+		const operator = !ObjectId.isValid(operatorId)
+			? null
+			: badge
+			? await operatorFromBadge(new ObjectId(operatorId), badge)
+			: await operatorFromPin(new ObjectId(operatorId), pin);
 		if (!operator) {
 			return fail(403, { error: 'wrongCredentials' as const });
 		}

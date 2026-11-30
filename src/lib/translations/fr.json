@@ -2278,8 +2278,7 @@
 		},
 		"armPos": {
 			"title": "ARM PoS",
-			"intro": "Ce que chaque rôle peut faire sur un terminal appairé, et comment chaque opérateur s'y connecte : un PIN, ou un badge NFC.",
-			"badgeWrite": "Écrivez cet identifiant sur le badge avec l'app be-BOP-pos. Il n'est affiché que cette fois.",
+			"intro": "Ce que chaque rôle peut faire sur un terminal appairé, et comment chaque opérateur s'y connecte : un PIN, ou un badge NFC que le super-admin écrit depuis le terminal.",
 			"rolesTitle": "Droits terminal par rôle",
 			"superAdminNote": "Le super-admin a tous les droits.",
 			"operatorsTitle": "Opérateurs",
@@ -2287,13 +2286,11 @@
 			"setPin": "Définir un PIN (4 à 12 chiffres)",
 			"changePin": "Changer le PIN (4 à 12 chiffres)",
 			"clearPin": "Retirer le PIN",
-			"addBadge": "Ajouter un badge",
 			"pinInvalid": "Un PIN fait 4 à 12 chiffres.",
 			"suspended": "suspendu",
 			"active": "actif",
 			"reactivate": "Réactiver",
 			"suspend": "Suspendre",
-			"renew": "Renouveler",
 			"remove": "Retirer",
 			"actions": {
 				"charge": "Encaisser",
@@ -2305,10 +2302,8 @@
 				"zReport": "Z",
 				"unlock": "Sortir du mode verrouillé"
 			},
-			"writeBadge": "L'écrire sur le badge",
-			"badgePresent": "Approchez le badge de l'appareil…",
-			"badgeWritten": "Badge écrit.",
-			"generatePin": "Générer"
+			"generatePin": "Générer",
+			"badge": "Badge"
 		},
 		"certification": {
 			"title": "Certification",
@@ -3295,7 +3290,7 @@
 				"invalid": "Le montant n'est pas valide.",
 				"unavailable": "Ce moyen de paiement n'est pas disponible sur les terminaux.",
 				"failed": "Le paiement n'a pas pu être créé. Réessayez, ou choisissez un autre moyen.",
-				"wrongCredentials": "PIN erroné, ou badge inconnu ou suspendu.",
+				"wrongCredentials": "PIN ou badge erroné.",
 				"notAllowed": "Vous n'avez pas le droit de faire cela.",
 				"tillClosed": "Session fermée : ouvrez la session pour encaisser.",
 				"amountTooLow": "Montant trop faible, merci de changer de mode de paiement."
@@ -3309,7 +3304,6 @@
 			"cardNeedsApp": "Le paiement par carte se fait avec l'app be-BOP-pos.",
 			"whoAreYou": "Qui encaisse ?",
 			"noOperator": "Aucun opérateur ne peut encore se connecter : donnez des droits terminal à un rôle et un PIN ou un badge dans ARM PoS.",
-			"orBadge": "ou passez votre badge",
 			"pin": "PIN",
 			"signIn": "Se connecter",
 			"switchOperator": "Changer d'opérateur",
@@ -3372,7 +3366,33 @@
 			"menuCharge": "Encaisser",
 			"boltCardSent": "Carte lue, paiement en cours…",
 			"boltCardNotRecognized": "Cette carte n’est pas une carte Bolt.",
-			"boltCardListening": "Ou présentez une carte Bolt au dos de l’appareil."
+			"boltCardListening": "Ou présentez une carte Bolt au dos de l’appareil.",
+			"pinOrBadge": "Tapez votre PIN ou passez votre badge.",
+			"presentBadge": "Passez votre badge.",
+			"badgeAdmin": {
+				"read": "Lire un badge",
+				"write": "Écrire un badge",
+				"erase": "Vider un badge",
+				"present": "Présentez le badge contre le téléphone…",
+				"presentAgain": "Présentez à nouveau le badge pour le vider…",
+				"cancel": "Annuler",
+				"active": "Badge de {alias}, écrit le {date} : il ouvre ce profil.",
+				"suspended": "Badge de {alias}, écrit le {date} : suspendu, il n'ouvre aucun profil.",
+				"unknown": "Ce badge n'ouvre aucun profil.",
+				"emptyCard": "Cette carte est vide.",
+				"chooseOperator": "Écrire un badge pour :",
+				"replaces": "Remplace le badge du {date}",
+				"noBadge": "Pas encore de badge",
+				"written": "Badge écrit : il ouvre le profil de {alias}.",
+				"revoked": "Le badge de {alias} est révoqué et la carte est vide.",
+				"revokedNotEmptied": "Le badge de {alias} est révoqué : il n'ouvre plus aucun profil. La carte n'a pas pu être vidée.",
+				"emptied": "La carte est vide.",
+				"nfcDisabled": "Activez le NFC dans les réglages du téléphone.",
+				"nfcUnavailable": "Ce téléphone n'a pas de NFC.",
+				"notWritable": "Cette carte ne peut pas être écrite.",
+				"failed": "Le badge n'a pas pu être lu ou écrit. Réessayez.",
+				"appOnly": "Les badges se lisent et s'écrivent dans l'app be-BOP-pos."
+			}
 		}
 	},
 	"product": {

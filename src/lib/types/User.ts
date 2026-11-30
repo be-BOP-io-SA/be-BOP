@@ -22,8 +22,8 @@ export interface User extends Timestamps {
 	hasPosOptions?: boolean;
 	/** bcrypt of the PIN the operator signs in with on a paired terminal. */
 	posPin?: string;
-	/** NFC badges the operator signs in with on a paired terminal. */
-	posBadges?: import('./PosAction').PosBadge[];
+	/** The NFC badge the operator presents on a paired terminal, in place of a PIN. */
+	posBadge?: import('./PosAction').PosBadge;
 	alias?: string;
 	// Per-user preferences. Designed to host other sub-objects later (employee selfcare).
 	userSettings?: {

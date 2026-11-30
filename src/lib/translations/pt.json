@@ -2278,8 +2278,7 @@
 		},
 		"armPos": {
 			"title": "ARM PoS",
-			"intro": "O que cada função pode fazer num terminal associado, e como cada operador entra: um PIN ou um crachá NFC.",
-			"badgeWrite": "Escreva este identificador no crachá com a app be-BOP-pos. Só é mostrado desta vez.",
+			"intro": "O que cada função pode fazer num terminal associado, e como cada operador entra: um PIN ou um crachá NFC que o superadministrador escreve a partir do terminal.",
 			"rolesTitle": "Direitos de terminal por função",
 			"superAdminNote": "O super-administrador tem todos os direitos.",
 			"operatorsTitle": "Operadores",
@@ -2287,13 +2286,11 @@
 			"setPin": "Definir um PIN (4 a 12 algarismos)",
 			"changePin": "Alterar o PIN (4 a 12 algarismos)",
 			"clearPin": "Remover o PIN",
-			"addBadge": "Adicionar um crachá",
 			"pinInvalid": "Um PIN tem 4 a 12 algarismos.",
 			"suspended": "suspenso",
 			"active": "ativo",
 			"reactivate": "Reativar",
 			"suspend": "Suspender",
-			"renew": "Renovar",
 			"remove": "Remover",
 			"actions": {
 				"charge": "Cobrar",
@@ -2305,10 +2302,8 @@
 				"zReport": "Relatório Z",
 				"unlock": "Sair do modo bloqueado"
 			},
-			"writeBadge": "Escrevê-lo no crachá",
-			"badgePresent": "Aproxime o crachá do dispositivo…",
-			"badgeWritten": "Crachá escrito.",
-			"generatePin": "Gerar"
+			"generatePin": "Gerar",
+			"badge": "Crachá"
 		},
 		"certification": {
 			"title": "Certificação",
@@ -3295,7 +3290,7 @@
 				"invalid": "O montante não é válido.",
 				"unavailable": "Este meio de pagamento não está disponível nos terminais.",
 				"failed": "Não foi possível criar o pagamento. Tente novamente ou escolha outro meio.",
-				"wrongCredentials": "PIN errado, ou crachá desconhecido ou suspenso.",
+				"wrongCredentials": "PIN ou crachá errado.",
 				"notAllowed": "Não tem permissão para fazer isto.",
 				"tillClosed": "Sessão encerrada: abra a sessão para cobrar.",
 				"amountTooLow": "Montante demasiado baixo, escolha outro meio de pagamento."
@@ -3309,7 +3304,6 @@
 			"cardNeedsApp": "O pagamento com cartão faz-se com a app be-BOP-pos.",
 			"whoAreYou": "Quem cobra?",
 			"noOperator": "Nenhum operador pode ainda entrar: dê direitos de terminal a uma função e um PIN ou um crachá em ARM PoS.",
-			"orBadge": "ou aproxime o seu crachá",
 			"pin": "PIN",
 			"signIn": "Entrar",
 			"switchOperator": "Mudar de operador",
@@ -3372,7 +3366,33 @@
 			"menuCharge": "Cobrar",
 			"boltCardSent": "Cartão lido, pagamento em curso…",
 			"boltCardNotRecognized": "Este cartão não é um cartão Bolt.",
-			"boltCardListening": "Ou aproxime um cartão Bolt da parte de trás do dispositivo."
+			"boltCardListening": "Ou aproxime um cartão Bolt da parte de trás do dispositivo.",
+			"pinOrBadge": "Introduza o seu PIN ou aproxime o seu crachá.",
+			"presentBadge": "Aproxime o seu crachá.",
+			"badgeAdmin": {
+				"read": "Ler um crachá",
+				"write": "Escrever um crachá",
+				"erase": "Esvaziar um crachá",
+				"present": "Aproxime o crachá do telefone…",
+				"presentAgain": "Aproxime de novo o crachá do telefone para o esvaziar…",
+				"cancel": "Cancelar",
+				"active": "Crachá de {alias}, escrito em {date}: abre este perfil.",
+				"suspended": "Crachá de {alias}, escrito em {date}: suspenso, não abre nenhum perfil.",
+				"unknown": "Este crachá não abre nenhum perfil.",
+				"emptyCard": "Este cartão está vazio.",
+				"chooseOperator": "Escrever um crachá para:",
+				"replaces": "Substitui o crachá de {date}",
+				"noBadge": "Ainda sem crachá",
+				"written": "Crachá escrito: abre o perfil de {alias}.",
+				"revoked": "O crachá de {alias} foi revogado e o cartão está vazio.",
+				"revokedNotEmptied": "O crachá de {alias} foi revogado: já não abre nenhum perfil. Não foi possível esvaziar o cartão.",
+				"emptied": "O cartão está vazio.",
+				"nfcDisabled": "Ative o NFC nas definições do telefone.",
+				"nfcUnavailable": "Este telefone não tem NFC.",
+				"notWritable": "Este cartão não pode ser escrito.",
+				"failed": "Não foi possível ler ou escrever o crachá. Tente de novo.",
+				"appOnly": "Os crachás leem-se e escrevem-se na app be-BOP-pos."
+			}
 		}
 	},
 	"product": {
