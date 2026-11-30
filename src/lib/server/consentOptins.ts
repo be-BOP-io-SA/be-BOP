@@ -211,8 +211,12 @@ export async function saveFirstConsent(params: {
 	if (await findConsentRecord(address)) {
 		return;
 	}
+	// A customer signed in with Google, Facebook & co holds the address among their secondary ones:
+	// they count as signed in with it, as a customer who signed in with a link sent to it.
 	const signedInCustomer = await collections.personalInfo.findOne(
-		address.kind === 'email' ? { 'user.email': address.address } : { 'user.npub': address.address },
+		address.kind === 'email'
+			? { $or: [{ 'user.email': address.address }, { 'user.secondaryEmails': address.address }] }
+			: { 'user.npub': address.address },
 		{ projection: { _id: 1 } }
 	);
 	if (signedInCustomer) {
