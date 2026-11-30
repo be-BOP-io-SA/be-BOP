@@ -3357,6 +3357,18 @@
 			},
 			"paidPayments": "Abgeschlossene Zahlungen",
 			"noPaidPayments": "Keine abgeschlossene Zahlung.",
+			"paidFilters": {
+				"title": "Filtern",
+				"operator": "Verkäufer",
+				"method": "Zahlungsart",
+				"all": "Alle",
+				"amountMin": "Mindestbetrag",
+				"amountMax": "Höchstbetrag",
+				"from": "Von",
+				"to": "Bis",
+				"reset": "Filter zurücksetzen",
+				"noMatch": "Keine Zahlung entspricht den Filtern."
+			},
 			"sendByNostr": "Per Nostr senden",
 			"themeLight": "Hell",
 			"themeDark": "Dunkel",

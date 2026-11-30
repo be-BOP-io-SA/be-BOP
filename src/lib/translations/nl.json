@@ -3357,6 +3357,18 @@
 			},
 			"paidPayments": "Voltooide betalingen",
 			"noPaidPayments": "Geen voltooide betaling.",
+			"paidFilters": {
+				"title": "Filteren",
+				"operator": "Verkoper",
+				"method": "Betaalmethode",
+				"all": "Alle",
+				"amountMin": "Min. bedrag",
+				"amountMax": "Max. bedrag",
+				"from": "Van",
+				"to": "Tot",
+				"reset": "Filters wissen",
+				"noMatch": "Geen betaling komt overeen met de filters."
+			},
 			"sendByNostr": "Verstuur via Nostr",
 			"themeLight": "Licht",
 			"themeDark": "Donker",

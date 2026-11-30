@@ -3357,6 +3357,18 @@
 			},
 			"paidPayments": "Paiements réalisés",
 			"noPaidPayments": "Aucun paiement réalisé.",
+			"paidFilters": {
+				"title": "Filtrer",
+				"operator": "Vendeur",
+				"method": "Moyen de paiement",
+				"all": "Tous",
+				"amountMin": "Montant min.",
+				"amountMax": "Montant max.",
+				"from": "Du",
+				"to": "Au",
+				"reset": "Effacer les filtres",
+				"noMatch": "Aucun paiement ne correspond aux filtres."
+			},
 			"sendByNostr": "Envoyer par Nostr",
 			"themeLight": "Clair",
 			"themeDark": "Sombre",

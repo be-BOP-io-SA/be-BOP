@@ -3357,6 +3357,18 @@
 			},
 			"paidPayments": "Pagamenti effettuati",
 			"noPaidPayments": "Nessun pagamento effettuato.",
+			"paidFilters": {
+				"title": "Filtra",
+				"operator": "Venditore",
+				"method": "Metodo di pagamento",
+				"all": "Tutti",
+				"amountMin": "Importo min.",
+				"amountMax": "Importo max.",
+				"from": "Dal",
+				"to": "Al",
+				"reset": "Cancella i filtri",
+				"noMatch": "Nessun pagamento corrisponde ai filtri."
+			},
 			"sendByNostr": "Invia con Nostr",
 			"themeLight": "Chiaro",
 			"themeDark": "Scuro",

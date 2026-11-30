@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import { POS_OPERATOR_COOKIE, terminalKeyOf } from '$lib/server/api/pos-terminal';
 import { operatorOfSession } from '$lib/server/arm-pos';
 import { getCurrentPosSession, sessionTerminalPayments } from '$lib/server/pos-sessions';
+import { sumCurrency } from '$lib/utils/sumCurrency';
 
 /**
  * The payments of the open till session, whichever terminal took them, most recent first: to open
@@ -24,8 +25,15 @@ export async function load(event) {
 		paid: paid.map((p) => ({
 			id: p._id,
 			number: p.number,
+			// The sale and the tip, in the shop's currency: what the list shows and its amounts filter.
+			total: {
+				amount: sumCurrency(p.amount.currency, [p.amount, p.tip]),
+				currency: p.amount.currency
+			},
+			// What the payment method charged, such as satoshis, shown beside it when it differs.
 			price: p.payment.price,
 			method: p.payment.method,
+			operator: p.operator?.alias ?? null,
 			externalRef: p.externalRef,
 			createdAt: p.createdAt
 		}))
