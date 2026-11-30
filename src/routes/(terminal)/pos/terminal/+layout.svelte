@@ -61,7 +61,8 @@
 
 <div class="min-h-screen flex flex-col body-mainPlan">
 	{#if data.menu}
-		<header class="flex items-center justify-between p-4">
+		<!-- Kept at the top of the screen on a long list, such as the paid payments. -->
+		<header class="sticky top-0 z-10 flex items-center justify-between p-4 body-mainPlan">
 			<span class="text-sm opacity-70">{data.menu.who}</span>
 			<button
 				type="button"
