@@ -30,9 +30,8 @@ describe('computeVatRate', () => {
 		).toBe(2.6);
 	});
 
-	// #2649: a shop that turned VAT off was still shown the country rate, and a price entered
-	// VAT-included was divided by a tax it does not charge. The exemption wins over everything,
-	// so any fee routed through here — a product, delivery, whatever comes next — inherits it.
+	// The exemption wins over everything, so any fee routed through here — a product, delivery,
+	// whatever comes next — inherits it.
 	describe('when the shop is VAT exempt', () => {
 		it('returns zero instead of the country rate', () => {
 			expect(
