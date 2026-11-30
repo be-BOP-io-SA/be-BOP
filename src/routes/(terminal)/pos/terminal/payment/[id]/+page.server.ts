@@ -36,14 +36,20 @@ function takesBoltCard(payment: { method: string; processor?: string; address?: 
 /** How long the screen waits for the processor before it shows the payment as last known. */
 const CHECK_TIMEOUT_MS = 5000;
 
-/** The payment, if this terminal took it. */
+/**
+ * The payment, if this terminal took it, or if it is paid: any terminal of the shop opens a paid
+ * payment to send its ticket again, even one taken before the app was installed again.
+ */
 async function ownPayment(event: RequestEvent<{ id: string }>) {
 	const apiKey = await terminalKeyOf(event);
 	if (!apiKey) {
 		throw error(401, 'This device is not paired with the shop, or it was revoked.');
 	}
 	const posPayment = await collections.posPayments.findOne({ _id: event.params.id });
-	if (!posPayment || !posPayment.device.apiKeyId.equals(apiKey._id)) {
+	if (
+		!posPayment ||
+		(posPayment.payment.status !== 'paid' && !posPayment.device.apiKeyId.equals(apiKey._id))
+	) {
 		throw error(404, 'Payment not found');
 	}
 	return { posPayment, apiKey };

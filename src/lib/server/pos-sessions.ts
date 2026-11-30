@@ -80,7 +80,7 @@ export async function openPosSession(params: {
 }
 
 /** The paid terminal payments of a session, taken between its opening and its closing. */
-function sessionTerminalPayments(session: PosSession) {
+export function sessionTerminalPayments(session: PosSession) {
 	return collections.posPayments
 		.find({
 			'payment.status': 'paid',

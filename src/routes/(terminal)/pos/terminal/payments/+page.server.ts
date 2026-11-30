@@ -1,9 +1,12 @@
 import { error } from '@sveltejs/kit';
 import { POS_OPERATOR_COOKIE, terminalKeyOf } from '$lib/server/api/pos-terminal';
 import { operatorOfSession } from '$lib/server/arm-pos';
-import { collections } from '$lib/server/database';
+import { getCurrentPosSession, sessionTerminalPayments } from '$lib/server/pos-sessions';
 
-/** The payments this terminal took, most recent first, to open one and send its ticket again. */
+/**
+ * The payments of the open till session, whichever terminal took them, most recent first: to open
+ * one and send its ticket again.
+ */
 export async function load(event) {
 	const apiKey = await terminalKeyOf(event);
 	if (!apiKey) {
@@ -13,11 +16,9 @@ export async function load(event) {
 		throw error(403, 'Sign in on the terminal first.');
 	}
 
-	const paid = await collections.posPayments
-		.find({ 'device.apiKeyId': apiKey._id, 'payment.status': 'paid' })
-		.sort({ createdAt: -1 })
-		.limit(50)
-		.toArray();
+	const session = await getCurrentPosSession();
+	const paid = session ? await sessionTerminalPayments(session) : [];
+	paid.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
 	return {
 		paid: paid.map((p) => ({
