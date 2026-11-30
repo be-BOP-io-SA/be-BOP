@@ -91,8 +91,8 @@ function operationsOfDocument(): RouteOperation[] {
 }
 
 describe('the routes and the API document', () => {
-	it('find the 19 operations of the routes', () => {
-		expect(operationsOfRoutes()).toHaveLength(19);
+	it('find the 23 operations of the routes', () => {
+		expect(operationsOfRoutes()).toHaveLength(23);
 	});
 
 	it('describe the same addresses and verbs', () => {
@@ -139,6 +139,12 @@ describe('the routes and the API document', () => {
 			expect(source, sheet.operationId).toContain(`${name}.safeParse(`);
 			checked.push(sheet.operationId);
 		}
-		expect(checked.sort()).toEqual(['addOrderLabel', 'addOrderNote', 'postOrders', 'pushPosSales']);
+		expect(checked.sort()).toEqual([
+			'addOrderLabel',
+			'addOrderNote',
+			'authorizePosOperator',
+			'postOrders',
+			'pushPosSales'
+		]);
 	});
 });

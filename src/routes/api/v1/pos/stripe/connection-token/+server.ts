@@ -8,6 +8,10 @@ import {
 	ensureLocation,
 	isStripeTerminalReady
 } from '$lib/server/stripe-terminal';
+import {
+	createPosConnectionTokenSheet,
+	type PosConnectionTokenBody
+} from '$lib/server/api/v1/sheets/posTerminal';
 export { trailingSlash } from '$lib/server/api/v1/trailing-slash';
 
 export const OPTIONS: RequestHandler = apiV1OptionsHandler;
@@ -17,7 +21,7 @@ export const OPTIONS: RequestHandler = apiV1OptionsHandler;
  * Stripe settings, with the Stripe Location the terminal connects to, made if the account has none.
  */
 export const POST: RequestHandler = apiV1Handler(async (event) => {
-	const apiKeyOrError = await requireApiKey(event, 'pos:write');
+	const apiKeyOrError = await requireApiKey(event, createPosConnectionTokenSheet.scope);
 	if (apiKeyOrError instanceof Response) {
 		return apiKeyOrError;
 	}
@@ -27,8 +31,11 @@ export const POST: RequestHandler = apiV1Handler(async (event) => {
 
 	try {
 		const location = await ensureLocation();
-
-		return json({ secret: await createConnectionToken(location), location });
+		const body: PosConnectionTokenBody = {
+			secret: await createConnectionToken(location),
+			location
+		};
+		return json(body);
 	} catch (err) {
 		if (err instanceof StripeLocationAddressMissingError) {
 			return apiError(

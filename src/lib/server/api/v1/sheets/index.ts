@@ -39,6 +39,12 @@ import {
 	streamPaidPosOrdersSheet
 } from './pos';
 import {
+	authorizePosOperatorSheet,
+	createPosConnectionTokenSheet,
+	listPosOperatorsSheet,
+	pingPosSheet
+} from './posTerminal';
+import {
 	addOrderLabelSheet,
 	addOrderNoteSheet,
 	orderResultSchema,
@@ -77,7 +83,11 @@ export const routeSheets: RouteSheet[] = [
 	getPosCatalogSheet,
 	streamPaidPosOrdersSheet,
 	listPaidPosOrdersSheet,
-	pushPosSalesSheet
+	pushPosSalesSheet,
+	pingPosSheet,
+	listPosOperatorsSheet,
+	authorizePosOperatorSheet,
+	createPosConnectionTokenSheet
 ];
 
 /** The schemas the document defines once, under the name the answers point at. */
