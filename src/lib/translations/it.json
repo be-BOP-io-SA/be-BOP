@@ -3291,6 +3291,8 @@
 				"unavailable": "Questo metodo di pagamento non è disponibile sui terminali.",
 				"failed": "Non è stato possibile creare il pagamento. Riprovate o scegliete un altro metodo.",
 				"wrongCredentials": "PIN o badge errato.",
+				"wrongBadge": "Questo badge non è quello di {alias}.",
+				"chooseProfileFirst": "Scegliete prima il vostro profilo, poi avvicinate il vostro badge.",
 				"notAllowed": "Non avete il diritto di farlo.",
 				"tillClosed": "Sessione chiusa: apri la sessione per incassare.",
 				"amountTooLow": "Importo troppo basso, scegli un altro metodo di pagamento."

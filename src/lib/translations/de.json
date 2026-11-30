@@ -3291,6 +3291,8 @@
 				"unavailable": "Diese Zahlungsart ist auf Terminals nicht verfügbar.",
 				"failed": "Die Zahlung konnte nicht erstellt werden. Versuchen Sie es erneut oder wählen Sie eine andere Zahlungsart.",
 				"wrongCredentials": "Falsche PIN oder falscher Badge.",
+				"wrongBadge": "Dieser Badge gehört nicht zu {alias}.",
+				"chooseProfileFirst": "Wählen Sie zuerst Ihr Profil, dann halten Sie Ihren Badge an.",
 				"notAllowed": "Dazu sind Sie nicht berechtigt.",
 				"tillClosed": "Sitzung beendet: Öffnen Sie die Sitzung, um zu kassieren.",
 				"amountTooLow": "Betrag zu niedrig, bitte wählen Sie eine andere Zahlungsart."

@@ -3291,6 +3291,8 @@
 				"unavailable": "This payment method is not available on terminals.",
 				"failed": "The payment could not be created. Try again, or choose another method.",
 				"wrongCredentials": "Wrong PIN or badge.",
+				"wrongBadge": "This badge is not the badge of {alias}.",
+				"chooseProfileFirst": "Choose your profile first, then present your badge.",
 				"notAllowed": "You are not allowed to do this.",
 				"tillClosed": "Session closed: open the session to take payments.",
 				"amountTooLow": "Amount too low, please choose another payment method."

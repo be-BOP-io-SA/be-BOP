@@ -3291,6 +3291,8 @@
 				"unavailable": "Este medio de pago no está disponible en los terminales.",
 				"failed": "No se ha podido crear el pago. Inténtelo de nuevo o elija otro medio.",
 				"wrongCredentials": "PIN o credencial incorrectos.",
+				"wrongBadge": "Esta credencial no es la de {alias}.",
+				"chooseProfileFirst": "Elija primero su perfil y luego acerque su credencial.",
 				"notAllowed": "No tiene derecho a hacer esto.",
 				"tillClosed": "Sesión cerrada: abra la sesión para cobrar.",
 				"amountTooLow": "Importe demasiado bajo, elija otro medio de pago."

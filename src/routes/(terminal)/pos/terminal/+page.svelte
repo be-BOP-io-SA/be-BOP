@@ -82,19 +82,24 @@
 	let badgeForm: HTMLFormElement;
 	let badgeInput: HTMLInputElement;
 	// The be-BOP-pos app listens for a badge only while the page defines this, and calls it with each
-	// badge read: so it exists once an operator with a badge is chosen on the locked screen.
+	// badge read: so it exists on the whole locked screen, and every badge read gets an answer.
 	type TerminalHooks = { bebopTerminal?: { badge?: (identifier: string) => void } };
 	let mounted = false;
+	let chooseProfileFirst = false;
 	onMount(() => (mounted = true));
 	$: chosenOperator =
 		data.paired && data.locked ? data.operators.find((o) => o.id === operatorId) : undefined;
 	$: badgeHint = chosenOperator?.hasPin ? 'pos.terminal.pinOrBadge' : 'pos.terminal.presentBadge';
 	$: if (mounted) {
 		const hooks = window as unknown as TerminalHooks;
-		if (chosenOperator?.hasBadge) {
+		if (data.paired && data.locked) {
 			hooks.bebopTerminal = {
 				badge(identifier: string) {
-					if (badgeForm) {
+					// Cleared first, so that the same refusal shows again for each badge presented.
+					form = null;
+					// The badge stands for a password: it opens nothing before its profile is chosen.
+					chooseProfileFirst = !operatorId;
+					if (operatorId && badgeForm) {
 						badgeInput.value = identifier;
 						badgeForm.requestSubmit();
 					}
@@ -142,7 +147,13 @@
 			<input type="hidden" name="badge" bind:this={badgeInput} />
 		</form>
 		{#if form?.error}
-			<p class="text-red-500 text-center" role="alert">{t(`pos.terminal.errors.${form.error}`)}</p>
+			<p class="text-red-500 text-center" role="alert">
+				{t(`pos.terminal.errors.${form.error}`, { alias: chosenOperator?.alias ?? '' })}
+			</p>
+		{:else if chooseProfileFirst && !operatorId}
+			<p class="text-red-500 text-center" role="alert">
+				{t('pos.terminal.errors.chooseProfileFirst')}
+			</p>
 		{/if}
 		{#if !operatorId}
 			<p class="text-xl">{t('pos.terminal.whoAreYou')}</p>
@@ -155,6 +166,7 @@
 							on:click={() => {
 								operatorId = operator.id;
 								pinDigits = '';
+								form = null;
 							}}
 						>
 							{operator.alias}

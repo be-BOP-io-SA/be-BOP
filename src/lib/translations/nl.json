@@ -3291,6 +3291,8 @@
 				"unavailable": "Deze betaalmethode is niet beschikbaar op terminals.",
 				"failed": "De betaling kon niet worden aangemaakt. Probeer het opnieuw of kies een andere methode.",
 				"wrongCredentials": "Verkeerde pincode of badge.",
+				"wrongBadge": "Deze badge is niet die van {alias}.",
+				"chooseProfileFirst": "Kies eerst uw profiel en houd dan uw badge tegen het toestel.",
 				"notAllowed": "U mag dit niet doen.",
 				"tillClosed": "Sessie afgesloten: open de sessie om te betalen.",
 				"amountTooLow": "Bedrag te laag, kies een andere betaalmethode."

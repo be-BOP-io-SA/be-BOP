@@ -131,7 +131,8 @@ export const actions = {
 			? await operatorFromBadge(new ObjectId(operatorId), badge)
 			: await operatorFromPin(new ObjectId(operatorId), pin);
 		if (!operator) {
-			return fail(403, { error: 'wrongCredentials' as const });
+			const error = badge ? ('wrongBadge' as const) : ('wrongCredentials' as const);
+			return fail(403, { error });
 		}
 		event.cookies.set(
 			POS_OPERATOR_COOKIE,

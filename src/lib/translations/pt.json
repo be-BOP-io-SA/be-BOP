@@ -3291,6 +3291,8 @@
 				"unavailable": "Este meio de pagamento não está disponível nos terminais.",
 				"failed": "Não foi possível criar o pagamento. Tente novamente ou escolha outro meio.",
 				"wrongCredentials": "PIN ou crachá errado.",
+				"wrongBadge": "Este crachá não é o de {alias}.",
+				"chooseProfileFirst": "Escolha primeiro o seu perfil e depois aproxime o seu crachá.",
 				"notAllowed": "Não tem permissão para fazer isto.",
 				"tillClosed": "Sessão encerrada: abra a sessão para cobrar.",
 				"amountTooLow": "Montante demasiado baixo, escolha outro meio de pagamento."
