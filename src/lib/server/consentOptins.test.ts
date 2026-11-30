@@ -1,14 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { ObjectId } from 'mongodb';
 import { cleanDb } from './test-utils';
 import { collections, withTransaction } from './database';
 import { migrations } from './migrations';
+import { runtimeConfig } from './runtime-config';
 import {
 	findConsentRecord,
+	recordConsentChoice,
 	saveFirstConsent,
 	saveSignedInConsent,
 	signedInConsentAddress
 } from './consentOptins';
+import { CONSENT_OPTIN_FIELD } from '$lib/types/ConsentOptin';
 
 const EMAIL = { kind: 'email', address: 'paul@example.com' } as const;
 const NPUB = { kind: 'npub', address: 'npub1paul' } as const;
@@ -60,6 +63,114 @@ describe('consent opt-ins', () => {
 			await saveFirstConsent({ address: EMAIL, displayedIds: DISPLAYED, acceptedIds: ['x'] });
 
 			expect(await findConsentRecord(EMAIL)).toBeNull();
+		});
+
+		it('records nothing for the address of a customer signed in with Google & co', async () => {
+			await cleanDb();
+			await collections.personalInfo.insertOne({
+				_id: new ObjectId(),
+				user: { ssoIds: ['google:paul'], secondaryEmails: [EMAIL.address] }
+			} as never);
+
+			await saveFirstConsent({ address: EMAIL, displayedIds: DISPLAYED, acceptedIds: ['x'] });
+
+			expect(await findConsentRecord(EMAIL)).toBeNull();
+		});
+	});
+
+	describe('the choice sent by /checkout or /identity', () => {
+		const shownByShop = runtimeConfig.displayNewsletterCommercialProspection;
+		afterEach(() => {
+			runtimeConfig.displayNewsletterCommercialProspection = shownByShop;
+		});
+
+		/** An empty database where the shop shows the opt-ins x and y, or none. */
+		async function shop(showsOptins: boolean) {
+			await cleanDb();
+			runtimeConfig.displayNewsletterCommercialProspection = showsOptins;
+			const now = new Date();
+			await collections.consentOptins.insertMany(
+				DISPLAYED.map((id, sortOrder) => ({
+					_id: id,
+					label: id,
+					enabled: true,
+					sortOrder,
+					createdAt: now,
+					updatedAt: now
+				}))
+			);
+		}
+
+		function ticked(...ids: string[]) {
+			const formData = new FormData();
+			for (const id of ids) {
+				formData.append(CONSENT_OPTIN_FIELD, id);
+			}
+			return formData;
+		}
+
+		function send(
+			locals: { email?: string; sso?: Array<Record<string, unknown>> },
+			formData: FormData,
+			typedAddress?: typeof EMAIL
+		) {
+			return recordConsentChoice({
+				locals: { language: 'en', ...locals } as never,
+				formData,
+				typedAddress
+			});
+		}
+
+		it('records nothing while the shop shows no opt-in', async () => {
+			await shop(false);
+
+			await send({ email: EMAIL.address }, ticked('x'));
+
+			expect(await findConsentRecord(EMAIL)).toBeNull();
+		});
+
+		it('sets the choice of a signed-in customer, on the opt-ins shown only', async () => {
+			await shop(true);
+			await insertRecord({ email: EMAIL.address, optinIds: ['x'] });
+
+			await send({ email: EMAIL.address }, ticked('y', 'not-shown'));
+
+			expect((await findConsentRecord(EMAIL))?.optinIds).toEqual(['y']);
+		});
+
+		it('counts a session signed in with Google & co as signed in with its e-mail', async () => {
+			await shop(true);
+			await insertRecord({ email: EMAIL.address, optinIds: ['x'] });
+			const sso = [{ provider: 'google', id: 'paul', email: EMAIL.address, emailVerified: true }];
+
+			await send({ sso }, ticked('y'));
+
+			expect((await findConsentRecord(EMAIL))?.optinIds).toEqual(['y']);
+		});
+
+		it('records the first choice of a visitor for the address typed at checkout', async () => {
+			await shop(true);
+
+			await send({}, ticked('x'), EMAIL);
+
+			expect((await findConsentRecord(EMAIL))?.optinIds).toEqual(['x']);
+		});
+
+		it('never changes an existing choice for a visitor who is not signed in', async () => {
+			await shop(true);
+			await insertRecord({ email: EMAIL.address, optinIds: ['x'] });
+
+			await send({}, ticked('y'), EMAIL);
+
+			expect((await findConsentRecord(EMAIL))?.optinIds).toEqual(['x']);
+		});
+
+		it('records nothing for a visitor who typed no address', async () => {
+			await shop(true);
+
+			await send({}, ticked('x'));
+
+			expect(await collections.consentRecords.countDocuments()).toBe(0);
 		});
 	});
 
