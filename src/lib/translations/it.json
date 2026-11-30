@@ -3406,6 +3406,20 @@
 				"notWritable": "Questa tessera non può essere scritta.",
 				"failed": "Non è stato possibile leggere o scrivere il badge. Riprovate.",
 				"appOnly": "I badge si leggono e si scrivono nell'app be-BOP-pos."
+			},
+			"ticket": {
+				"xTitle": "{shop} — scontrino X dei terminali",
+				"zTitle": "{shop} — scontrino Z dei terminali",
+				"openedAt": "Apertura: {date}, da {by}",
+				"closedAt": "Chiusura: {date}, da {by}",
+				"generatedAt": "Emesso il: {date}",
+				"payments": "Pagamenti: {count}",
+				"total": "Totale incassato: {amount}",
+				"tips": "  - di cui mance: {amount}",
+				"byMethod": "Per metodo di pagamento:",
+				"byReference": "Per riferimento di cassa:",
+				"none": "nessuno",
+				"toReconcile": "Da riconciliare (senza riferimento di cassa): {count}, {amount}"
 			}
 		}
 	},

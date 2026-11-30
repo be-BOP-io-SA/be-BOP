@@ -23,7 +23,8 @@ export async function load(event) {
 		ticket: await generateXTicket({
 			sessionId: session._id,
 			user: { userId: operator._id, userLogin: operator.alias, userAlias: operator.alias },
-			terminal: true
+			terminal: true,
+			language: event.locals.language
 		})
 	};
 }

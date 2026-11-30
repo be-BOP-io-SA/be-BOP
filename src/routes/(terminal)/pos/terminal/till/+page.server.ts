@@ -88,6 +88,6 @@ export const actions = {
 			user
 		});
 		// The ticket of the terminals, not the one of the shop's tills, which counts cash.
-		return { zTicket: await terminalTicketText(closed, 'Z') };
+		return { zTicket: await terminalTicketText(closed, 'Z', event.locals.language) };
 	}
 };

@@ -3406,6 +3406,20 @@
 				"notWritable": "This card cannot be written.",
 				"failed": "The badge could not be read or written. Try again.",
 				"appOnly": "Badges are read and written in the be-BOP-pos app."
+			},
+			"ticket": {
+				"xTitle": "{shop} — terminals X ticket",
+				"zTitle": "{shop} — terminals Z ticket",
+				"openedAt": "Opened: {date}, by {by}",
+				"closedAt": "Closed: {date}, by {by}",
+				"generatedAt": "Printed: {date}",
+				"payments": "Payments: {count}",
+				"total": "Total taken: {amount}",
+				"tips": "  - of which tips: {amount}",
+				"byMethod": "By payment method:",
+				"byReference": "By till reference:",
+				"none": "none",
+				"toReconcile": "To reconcile (no till reference): {count}, {amount}"
 			}
 		}
 	},

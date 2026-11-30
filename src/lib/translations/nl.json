@@ -3406,6 +3406,20 @@
 				"notWritable": "Deze kaart kan niet worden beschreven.",
 				"failed": "De badge kon niet worden gelezen of beschreven. Probeer het opnieuw.",
 				"appOnly": "Badges worden gelezen en beschreven in de app be-BOP-pos."
+			},
+			"ticket": {
+				"xTitle": "{shop} — X-bon van de terminals",
+				"zTitle": "{shop} — Z-bon van de terminals",
+				"openedAt": "Geopend: {date}, door {by}",
+				"closedAt": "Gesloten: {date}, door {by}",
+				"generatedAt": "Afgedrukt op: {date}",
+				"payments": "Betalingen: {count}",
+				"total": "Totaal ontvangen: {amount}",
+				"tips": "  - waarvan fooien: {amount}",
+				"byMethod": "Per betaalmethode:",
+				"byReference": "Per kassareferentie:",
+				"none": "geen",
+				"toReconcile": "Af te stemmen (zonder kassareferentie): {count}, {amount}"
 			}
 		}
 	},

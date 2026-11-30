@@ -3406,6 +3406,20 @@
 				"notWritable": "Este cartão não pode ser escrito.",
 				"failed": "Não foi possível ler ou escrever o crachá. Tente de novo.",
 				"appOnly": "Os crachás leem-se e escrevem-se na app be-BOP-pos."
+			},
+			"ticket": {
+				"xTitle": "{shop} — talão X dos terminais",
+				"zTitle": "{shop} — talão Z dos terminais",
+				"openedAt": "Abertura: {date}, por {by}",
+				"closedAt": "Fecho: {date}, por {by}",
+				"generatedAt": "Emitido em: {date}",
+				"payments": "Pagamentos: {count}",
+				"total": "Total recebido: {amount}",
+				"tips": "  - dos quais gorjetas: {amount}",
+				"byMethod": "Por meio de pagamento:",
+				"byReference": "Por referência de caixa:",
+				"none": "nenhum",
+				"toReconcile": "Por conciliar (sem referência de caixa): {count}, {amount}"
 			}
 		}
 	},

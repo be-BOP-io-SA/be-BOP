@@ -3406,6 +3406,20 @@
 				"notWritable": "Esta tarjeta no se puede escribir.",
 				"failed": "No se pudo leer ni escribir la credencial. Inténtelo de nuevo.",
 				"appOnly": "Las credenciales se leen y se escriben en la app be-BOP-pos."
+			},
+			"ticket": {
+				"xTitle": "{shop} — ticket X de los terminales",
+				"zTitle": "{shop} — ticket Z de los terminales",
+				"openedAt": "Apertura: {date}, por {by}",
+				"closedAt": "Cierre: {date}, por {by}",
+				"generatedAt": "Emitido el: {date}",
+				"payments": "Pagos: {count}",
+				"total": "Total cobrado: {amount}",
+				"tips": "  - de ello propinas: {amount}",
+				"byMethod": "Por método de pago:",
+				"byReference": "Por referencia de caja:",
+				"none": "ninguno",
+				"toReconcile": "Por conciliar (sin referencia de caja): {count}, {amount}"
 			}
 		}
 	},

@@ -12,6 +12,7 @@ import { error, redirect } from '@sveltejs/kit';
 import type { Currency } from '$lib/types/Currency';
 import { FRACTION_DIGITS_PER_CURRENCY } from '$lib/types/Currency';
 import { queueEmail } from './email';
+import { useI18n } from '$lib/i18n';
 import type { PaymentMethod } from './payment-methods';
 
 export async function getCurrentPosSession(): Promise<PosSession | null> {
@@ -131,61 +132,84 @@ export async function calculateTerminalReconciliation(
  * The X ticket (during the session) or the Z ticket (at its closing) of the terminals: what they
  * took, by payment method, with the tips and the till references. A terminal takes no cash, so
  * there is no cash, bank deposit or outcome in it; the tickets of the shop's own tills keep theirs.
+ * Written in the language of the terminal that asks for it.
  */
-export async function terminalTicketText(session: PosSession, kind: 'X' | 'Z'): Promise<string> {
+export async function terminalTicketText(
+	session: PosSession,
+	kind: 'X' | 'Z',
+	language: string
+): Promise<string> {
 	const currency = runtimeConfig.accountingCurrency ?? runtimeConfig.mainCurrency;
 	const digits = FRACTION_DIGITS_PER_CURRENCY[currency];
 	const payments = await sessionTerminalPayments(session);
 	const reconciliation = await calculateTerminalReconciliation(session);
 
 	let total = 0;
-	const methods = new Map<string, { amount: number; count: number }>();
+	type MethodTotal = { method: string; processor?: string; amount: number; count: number };
+	const methods = new Map<string, MethodTotal>();
 	for (const posPayment of payments) {
 		const { payment } = posPayment;
 		const price = payment.currencySnapshot.main.price;
 		const amount = toCurrency(currency, price.amount, price.currency);
 		total += amount;
-		const label =
+		const key =
 			payment.processor && payment.processor !== payment.method
-				? `${payment.method} / ${payment.processor}`
+				? `${payment.method}/${payment.processor}`
 				: payment.method;
-		const entry = methods.get(label) ?? { amount: 0, count: 0 };
+		let entry = methods.get(key);
+		if (!entry) {
+			entry = { method: payment.method, processor: payment.processor, amount: 0, count: 0 };
+			methods.set(key, entry);
+		}
 		entry.amount += amount;
 		entry.count += 1;
-		methods.set(label, entry);
 	}
 
-	const by = (user: PosSessionUser) => user.userAlias || user.userLogin || user.userId;
-	const methodLines = [...methods.entries()]
-		.map(
-			([label, entry]) =>
-				`  - ${label} : ${entry.amount.toFixed(digits)} ${currency} (${entry.count})`
-		)
+	// Translated once every read is done: the language is the terminal's, for this ticket only.
+	const { t } = useI18n(language);
+	const tt = (key: string, params?: Record<string, string | number>) =>
+		t(`pos.terminal.ticket.${key}`, params);
+	const money = (amount: number) => `${amount.toFixed(digits)} ${currency}`;
+	const dateOf = (date: Date) => date.toLocaleString(language);
+	// As the terminal names them; the processor beside it when it is not the method itself.
+	const methodLabel = ({ method, processor }: MethodTotal) => {
+		if (method === 'card') {
+			return t('pos.terminal.methodCardStripe');
+		}
+		const label = t(`checkout.paymentMethod.${method}`);
+		return processor && processor !== method ? `${label} / ${processor}` : label;
+	};
+
+	const by = (user: PosSessionUser) => user.userAlias || user.userLogin || String(user.userId);
+	const line = (label: string, amount: number, count: number) =>
+		`  - ${label} : ${money(amount)} (${count})`;
+	const none = `  - ${tt('none')}`;
+	const methodLines = [...methods.values()]
+		.map((entry) => line(methodLabel(entry), entry.amount, entry.count))
 		.join('\n');
-	const refLines = reconciliation.refs
-		.map((r) => `  - ${r.ref} : ${r.amount.toFixed(digits)} ${currency} (${r.count})`)
-		.join('\n');
+	const refLines = reconciliation.refs.map((r) => line(r.ref, r.amount, r.count)).join('\n');
 
-	return `${runtimeConfig.brandName} terminal ${kind} ticket
-Opening time : ${session.openedAt.toLocaleString()} by ${by(session.openedBy)}
-${
-	kind === 'Z' && session.closedAt && session.closedBy
-		? `Closing time : ${session.closedAt.toLocaleString()} by ${by(session.closedBy)}`
-		: `Generated at : ${new Date().toLocaleString()}`
-}
-
-Payments : ${payments.length}
-Total taken : ${total.toFixed(digits)} ${currency}
-  - of which tips : ${reconciliation.tips.toFixed(digits)} ${currency}
-
-By payment method :
-${methodLines || '  - none'}
-
-By till reference :
-${refLines || '  - none'}
-To reconcile (no till reference) : ${
-		reconciliation.toReconcile.count
-	}, ${reconciliation.toReconcile.amount.toFixed(digits)} ${currency}`;
+	return [
+		tt(kind === 'Z' ? 'zTitle' : 'xTitle', { shop: runtimeConfig.brandName }),
+		tt('openedAt', { date: dateOf(session.openedAt), by: by(session.openedBy) }),
+		kind === 'Z' && session.closedAt && session.closedBy
+			? tt('closedAt', { date: dateOf(session.closedAt), by: by(session.closedBy) })
+			: tt('generatedAt', { date: dateOf(new Date()) }),
+		'',
+		tt('payments', { count: payments.length }),
+		tt('total', { amount: money(total) }),
+		tt('tips', { amount: money(reconciliation.tips) }),
+		'',
+		tt('byMethod'),
+		methodLines || none,
+		'',
+		tt('byReference'),
+		refLines || none,
+		tt('toReconcile', {
+			count: reconciliation.toReconcile.count,
+			amount: money(reconciliation.toReconcile.amount)
+		})
+	].join('\n');
 }
 
 function terminalReconciliationText(reconciliation: PosSessionTerminalReconciliation): string {
@@ -406,6 +430,8 @@ export async function generateXTicket(params: {
 	user: PosSessionUser;
 	/** The ticket of the terminals, without cash, instead of the one of the shop's tills. */
 	terminal?: boolean;
+	/** The language of the terminal's ticket. */
+	language?: string;
 }): Promise<string> {
 	const session = await collections.posSessions.findOne({ _id: params.sessionId });
 
@@ -436,7 +462,8 @@ export async function generateXTicket(params: {
 	);
 
 	if (params.terminal) {
-		return await terminalTicketText(session, 'X');
+		const language = params.language ?? runtimeConfig.defaultLanguage;
+		return await terminalTicketText(session, 'X', language);
 	}
 
 	return (

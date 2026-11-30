@@ -3406,6 +3406,20 @@
 				"notWritable": "Diese Karte kann nicht beschrieben werden.",
 				"failed": "Der Badge konnte nicht gelesen oder beschrieben werden. Versuchen Sie es erneut.",
 				"appOnly": "Badges werden in der App be-BOP-pos gelesen und beschrieben."
+			},
+			"ticket": {
+				"xTitle": "{shop} — X-Bon der Terminals",
+				"zTitle": "{shop} — Z-Bon der Terminals",
+				"openedAt": "Geöffnet: {date}, von {by}",
+				"closedAt": "Geschlossen: {date}, von {by}",
+				"generatedAt": "Erstellt am: {date}",
+				"payments": "Zahlungen: {count}",
+				"total": "Eingenommen gesamt: {amount}",
+				"tips": "  - davon Trinkgeld: {amount}",
+				"byMethod": "Nach Zahlungsart:",
+				"byReference": "Nach Kassenreferenz:",
+				"none": "keine",
+				"toReconcile": "Abzugleichen (ohne Kassenreferenz): {count}, {amount}"
 			}
 		}
 	},
