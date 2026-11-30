@@ -52,10 +52,14 @@ export async function terminalKeyOf(event: {
 /** The cookie that keeps an operator signed in on a terminal (arm-pos). */
 export const POS_OPERATOR_COOKIE = 'bebop-pos-operator';
 
+/**
+ * No expiry: a session cookie, which the be-BOP-pos app clears when it starts again after it was
+ * closed, so that the next operator starts from the choice of the profile. The pairing is kept: it
+ * is another cookie, and the app sends its key again each time it opens.
+ */
 export const operatorCookieOptions = {
 	path: '/',
 	httpOnly: true,
 	secure: true,
-	sameSite: 'strict' as const,
-	maxAge: 24 * 60 * 60
+	sameSite: 'strict' as const
 };
