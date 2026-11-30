@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
 	import { useI18n } from '$lib/i18n';
 	import TerminalBrand from './TerminalBrand.svelte';
 	import ErrorNotice from './ErrorNotice.svelte';
@@ -88,6 +89,16 @@
 	$: if (form?.error) {
 		pinDigits = '';
 	}
+	// Signed in: the next operator starts again from the list of profiles, with no PIN typed.
+	const unlock: SubmitFunction =
+		() =>
+		async ({ result, update }) => {
+			if (result.type === 'success' || result.type === 'redirect') {
+				operatorId = '';
+				pinDigits = '';
+			}
+			await update();
+		};
 	let badgeForm: HTMLFormElement;
 	let badgeInput: HTMLInputElement;
 	// The be-BOP-pos app listens for a badge only while the page defines this, and calls it with each
@@ -150,7 +161,7 @@
 	{:else if data.locked}
 		<TerminalBrand server={data.server} />
 		<p class="text-sm opacity-70">{data.deviceName}</p>
-		<form method="post" action="?/unlock" bind:this={badgeForm} class="hidden" use:enhance>
+		<form method="post" action="?/unlock" bind:this={badgeForm} class="hidden" use:enhance={unlock}>
 			<input type="hidden" name="operatorId" value={operatorId} />
 			<input type="hidden" name="badge" bind:this={badgeInput} />
 		</form>
@@ -189,7 +200,7 @@
 				method="post"
 				action="?/unlock"
 				class="flex flex-col items-center gap-4 w-full max-w-sm"
-				use:enhance
+				use:enhance={unlock}
 			>
 				<p class="text-xl">{chosenOperator?.alias}</p>
 				{#if chosenOperator?.hasBadge}
