@@ -3,7 +3,7 @@ import { ObjectId } from 'mongodb';
 import { collections } from './database';
 import { cleanDb, createPaidSubscription, insertTestOrder } from './test-utils';
 import { TEST_DIGITAL_PRODUCT_UNLIMITED, TEST_SUBSCRIPTION_PRODUCT } from './seed/product';
-import { evaluateSaleLocks, type SaleLockContext } from './saleLock';
+import { evaluateSaleLocks, remainingForUser, type SaleLockContext } from './saleLock';
 import { addToCartInDb, cartErrorBody, checkCartItems } from './cart';
 import type { Product } from '$lib/types/Product';
 import type { UserIdentifier } from '$lib/types/UserIdentifier';
@@ -173,6 +173,43 @@ describe('evaluateSaleLocks', () => {
 			// Someone else's orders do not count.
 			expect(await codesFor(CAPPED, alice, adding({ capped: 1 }))).toEqual([]);
 		});
+
+		// The person is every identifier they have, not only the account they are signed in to now.
+		const everywhere: UserIdentifier = {
+			userId: new ObjectId(),
+			email: 'bob@example.com',
+			secondaryEmails: ['bob@work.example.com'],
+			npub: 'npub1bob',
+			sessionId: 'bob-session',
+			ssoIds: ['github:bob']
+		};
+		const identifiers = [
+			['e-mail', { email: 'bob@example.com' }],
+			['second e-mail', { email: 'bob@work.example.com' }],
+			['npub', { npub: 'npub1bob' }],
+			['session', { sessionId: 'bob-session' }],
+			['SSO id', { ssoIds: ['github:bob'] }]
+		] satisfies Array<[string, UserIdentifier]>;
+
+		it.each(identifiers)(
+			'counts the units ordered under their %s before they signed in',
+			async (_identifier, orderedAs) => {
+				await ordered('capped', orderedAs, 2, 'paid');
+
+				expect(await codesFor(CAPPED, everywhere, adding({ capped: 1 }))).toEqual(['MAX_PER_USER']);
+				expect(await codesFor(CAPPED, alice, adding({ capped: 1 }))).toEqual([]);
+			}
+		);
+
+		it.each(identifiers)(
+			'leaves the quantity picker the units left after those ordered under their %s',
+			async (_identifier, orderedAs) => {
+				await ordered('capped', orderedAs, 1, 'paid');
+
+				expect(await remainingForUser(CAPPED, everywhere)).toBe(1);
+				expect(await remainingForUser(CAPPED, alice)).toBe(2);
+			}
+		);
 
 		it('steps aside at the till only where the product allows it', async () => {
 			await ordered('capped', seller, 2, 'paid');
