@@ -169,8 +169,8 @@
 		<TerminalBrand server={data.server} />
 		<p class="text-xl text-center">{t('pos.terminal.notPaired')}</p>
 	{:else if data.locked}
-		<TerminalBrand server={data.server} />
-		<p class="text-sm opacity-70">{data.deviceName}</p>
+		<TerminalBrand server={data.server} details={false} />
+		<p class="text-lg opacity-70">{data.deviceName}</p>
 		<form method="post" action="?/unlock" bind:this={badgeForm} class="hidden" use:enhance={unlock}>
 			<input type="hidden" name="operatorId" value={operatorId} />
 			<input type="hidden" name="badge" bind:this={badgeInput} />
