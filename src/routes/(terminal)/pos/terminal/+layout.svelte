@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { enhance } from '$app/forms';
 	import { page } from '$app/stores';
@@ -39,16 +38,16 @@
 	let menuOpen = false;
 
 	// A change of language reloads the page: the menu it was chosen from opens again.
-	onMount(() => {
+	function reopenedAfterReload(): boolean {
 		try {
-			if (sessionStorage.getItem(MENU_AFTER_RELOAD)) {
-				sessionStorage.removeItem(MENU_AFTER_RELOAD);
-				menuOpen = !waiting;
-			}
+			const reopen = !!sessionStorage.getItem(MENU_AFTER_RELOAD);
+			sessionStorage.removeItem(MENU_AFTER_RELOAD);
+			return reopen;
 		} catch {
 			// Without storage, the page simply reloads with the menu closed.
+			return false;
 		}
-	});
+	}
 
 	// The back key of Android always leads to the home of the terminal: the history holds payments
 	// that are paid or canceled and posted forms, none of which a terminal goes back to. From the
@@ -62,7 +61,8 @@
 			goto(HOME, { replaceState: true });
 		}
 	});
-	afterNavigate(() => (menuOpen = false));
+	// Also run once the page is loaded ('enter'): that is where the menu opens again after a reload.
+	afterNavigate(({ type }) => (menuOpen = type === 'enter' && reopenedAfterReload() && !waiting));
 
 	// A payment that is waiting has no way out but its own screen: the menu is off there.
 	$: waiting = $page.url.pathname.startsWith(`${HOME}/payment/`) && $page.data.status === 'pending';
