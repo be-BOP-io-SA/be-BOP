@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { enhance } from '$app/forms';
 	import { page } from '$app/stores';
@@ -34,7 +35,20 @@
 		.sort((a, b) => a.name.localeCompare(b.name, $locale));
 
 	const HOME = '/pos/terminal';
+	const MENU_AFTER_RELOAD = 'pos-terminal-menu-open';
 	let menuOpen = false;
+
+	// A change of language reloads the page: the menu it was chosen from opens again.
+	onMount(() => {
+		try {
+			if (sessionStorage.getItem(MENU_AFTER_RELOAD)) {
+				sessionStorage.removeItem(MENU_AFTER_RELOAD);
+				menuOpen = !waiting;
+			}
+		} catch {
+			// Without storage, the page simply reloads with the menu closed.
+		}
+	});
 
 	// The back key of Android always leads to the home of the terminal: the history holds payments
 	// that are paid or canceled and posted forms, none of which a terminal goes back to. From the
@@ -143,6 +157,11 @@
 					bind:value={$locale}
 					on:change={() => {
 						document.cookie = `lang=${$locale};path=/;max-age=31536000`;
+						try {
+							sessionStorage.setItem(MENU_AFTER_RELOAD, '1');
+						} catch {
+							// The menu closes with the reload.
+						}
 						window.location.reload();
 					}}
 				>

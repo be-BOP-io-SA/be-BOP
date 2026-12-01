@@ -57,6 +57,22 @@
 				>({user.roleId}){user.disabled ? ' · ' + t('admin.armPos.disabled') : ''}</span
 			>
 		</p>
+		<!-- An account disabled in ARM is disabled on terminals too, and is enabled again in ARM. -->
+		<div class="flex flex-wrap gap-2 items-center text-sm">
+			<span>
+				{t('admin.armPos.terminals')}
+				{t(user.disabled || user.posDisabled ? 'admin.armPos.disabled' : 'admin.armPos.active')}
+			</span>
+			{#if !user.disabled}
+				<form method="post" action="?/posAccess">
+					<input type="hidden" name="userId" value={user._id} />
+					<input type="hidden" name="disabled" value={user.posDisabled ? 'false' : 'true'} />
+					<button type="submit" class="underline">
+						{user.posDisabled ? t('admin.armPos.enable') : t('admin.armPos.disable')}
+					</button>
+				</form>
+			{/if}
+		</div>
 		<div class="flex flex-wrap gap-2 items-end">
 			<form method="post" action="?/pin" class="flex gap-2 items-end">
 				<input type="hidden" name="userId" value={user._id} />

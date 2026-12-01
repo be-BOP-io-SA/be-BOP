@@ -77,6 +77,16 @@
 	// Continue skips the tip: going back from the reference then returns to the amount.
 	let tipSkipped = !retry?.tip;
 
+	// The page stays mounted from one operator to the next: whoever signs in next starts from an
+	// empty amount, not from what the previous operator typed.
+	$: if (data.paired && data.locked) {
+		step = 'amount';
+		amountDigits = '';
+		tipDigits = '';
+		externalRef = '';
+		tipSkipped = true;
+	}
+
 	// Lock screen (arm-pos): the operator picks their name, then gives their PIN or their badge.
 	let operatorId = '';
 	let pinDigits = '';

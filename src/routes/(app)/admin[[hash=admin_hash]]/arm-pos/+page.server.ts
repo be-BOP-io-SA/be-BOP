@@ -31,6 +31,7 @@ export async function load() {
 			name: user.alias || user.login,
 			roleId: user.roleId,
 			disabled: !!user.disabled,
+			posDisabled: !!user.posDisabled,
 			hasPin: !!user.posPin,
 			badge: user.posBadge
 				? {
@@ -80,6 +81,18 @@ export const actions = {
 
 	async clearPin({ request }) {
 		await setPosPin(objectId((await request.formData()).get('userId')), null);
+	},
+
+	/** Disables an account on terminals, or enables it again; an account disabled in ARM stays off. */
+	async posAccess({ request }) {
+		const data = await request.formData();
+		const userId = objectId(data.get('userId'));
+		await collections.users.updateOne(
+			{ _id: userId },
+			data.get('disabled') === 'true'
+				? { $set: { posDisabled: true, updatedAt: new Date() } }
+				: { $unset: { posDisabled: 1 }, $set: { updatedAt: new Date() } }
+		);
 	},
 
 	async suspendBadge({ request }) {

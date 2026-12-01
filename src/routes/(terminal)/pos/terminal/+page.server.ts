@@ -8,6 +8,7 @@ import {
 } from '$lib/server/api/pos-terminal';
 import {
 	closeOperatorSession,
+	isDisabledBadge,
 	openOperatorSession,
 	operatorFromBadge,
 	operatorFromPin,
@@ -16,6 +17,7 @@ import {
 } from '$lib/server/arm-pos';
 import {
 	PosPaymentError,
+	cancelPosPayment,
 	createPosPayment,
 	terminalPaymentMethods
 } from '$lib/server/pos-payments';
@@ -131,7 +133,12 @@ export const actions = {
 			? await operatorFromBadge(new ObjectId(operatorId), badge)
 			: await operatorFromPin(new ObjectId(operatorId), pin);
 		if (!operator) {
-			const error = badge ? ('wrongBadge' as const) : ('wrongCredentials' as const);
+			// A disabled badge is said so without naming whose it is.
+			const error = !badge
+				? ('wrongCredentials' as const)
+				: (await isDisabledBadge(badge))
+				? ('disabledBadge' as const)
+				: ('wrongBadge' as const);
 			return fail(403, { error });
 		}
 		event.cookies.set(
@@ -142,7 +149,22 @@ export const actions = {
 	},
 
 	async lock(event) {
-		await closeOperatorSession(event.cookies.get(POS_OPERATOR_COOKIE));
+		const session = event.cookies.get(POS_OPERATOR_COOKIE);
+		const apiKey = await terminalKeyOf(event);
+		if (apiKey) {
+			// The next operator starts from an empty screen: a payment left waiting is canceled.
+			const operator = await operatorOfSession(session, apiKey._id);
+			const waiting = await collections.posPayments
+				.find({ 'device.apiKeyId': apiKey._id, 'payment.status': 'pending' })
+				.toArray();
+			for (const posPayment of waiting) {
+				await cancelPosPayment(
+					posPayment,
+					operator ? { userId: operator._id, alias: operator.alias } : undefined
+				);
+			}
+		}
+		await closeOperatorSession(session);
 		event.cookies.delete(POS_OPERATOR_COOKIE, { path: '/' });
 	},
 
