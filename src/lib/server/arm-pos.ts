@@ -35,7 +35,7 @@ export type PosOperator = {
 };
 
 async function operatorOf(user: User & { _id: ObjectId }): Promise<PosOperator | null> {
-	if (user.disabled || user.posDisabled || user.roleId === CUSTOMER_ROLE_ID) {
+	if (user.disabled || user.roleId === CUSTOMER_ROLE_ID) {
 		return null;
 	}
 	const actions =
@@ -56,22 +56,20 @@ async function operatorOf(user: User & { _id: ObjectId }): Promise<PosOperator |
 }
 
 /**
- * The users who may sign in on a terminal: a PoS action through their role, and a PIN or a badge
- * that is not suspended. Someone left with neither is not offered.
+ * The users who may sign in on a terminal: a PoS action through their role, and a PIN or a badge.
+ * Suspending the badge in ARM PoS disables the account on terminals: it is no longer offered.
  */
 export async function terminalOperators(): Promise<PosOperator[]> {
 	const users = await collections.users
 		.find({
 			roleId: { $ne: CUSTOMER_ROLE_ID },
 			disabled: { $ne: true },
-			posDisabled: { $ne: true },
+			'posBadge.suspendedAt': { $exists: false },
 			$or: [{ posPin: { $exists: true } }, { posBadge: { $exists: true } }]
 		})
 		.toArray();
 	const operators = await Promise.all(users.map(operatorOf));
-	return operators.filter(
-		(operator): operator is PosOperator => !!operator && (operator.hasPin || operator.hasBadge)
-	);
+	return operators.filter((operator): operator is PosOperator => !!operator);
 }
 
 export type BadgeCandidate = PosOperator & { badgeWrittenAt: Date | null };
@@ -181,7 +179,13 @@ export async function badgeOwner(
 
 export async function operatorFromPin(userId: ObjectId, pin: string): Promise<PosOperator | null> {
 	const user = await collections.users.findOne({ _id: userId });
-	if (!user?.posPin || !isValidPin(pin) || !(await bcryptjs.compare(pin, user.posPin))) {
+	// A suspended badge disables the account on terminals, its PIN included.
+	if (
+		!user?.posPin ||
+		user.posBadge?.suspendedAt ||
+		!isValidPin(pin) ||
+		!(await bcryptjs.compare(pin, user.posPin))
+	) {
 		return null;
 	}
 	return operatorOf(user);

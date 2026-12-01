@@ -20,8 +20,6 @@ export interface User extends Timestamps {
 		expiresAt: Date;
 	};
 	hasPosOptions?: boolean;
-	/** Disabled in ARM PoS: the account is not offered on terminals and cannot sign in there. */
-	posDisabled?: boolean;
 	/** bcrypt of the PIN the operator signs in with on a paired terminal. */
 	posPin?: string;
 	/** The NFC badge the operator presents on a paired terminal, in place of a PIN. */
