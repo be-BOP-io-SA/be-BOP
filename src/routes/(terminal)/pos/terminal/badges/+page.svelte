@@ -11,7 +11,7 @@
 		t(`pos.terminal.badgeAdmin.${key}`, params);
 
 	// The NFC module of the be-BOP-pos app; a browser has none.
-	type NfcTag = { uid: string; text: string | null };
+	type NfcTag = { uid: string; text: string | null; uri?: string | null };
 	type NfcBridge = {
 		readNfc(): Promise<NfcTag>;
 		writeNfc(text: string): Promise<NfcTag>;
@@ -28,7 +28,9 @@
 	type Operator = (typeof data.operators)[number];
 	type Owner = { alias: string; writtenAt: string; suspended: boolean };
 
-	let screen: 'home' | 'chooseOperator' | 'waiting' = 'home';
+	let screen: 'home' | 'chooseOperator' | 'waiting' | 'confirmOverwrite' = 'home';
+	/** The card read before writing, when it already holds a badge and awaits confirmation. */
+	let overwrite: { operator: Operator; card: NfcTag } | null = null;
 	let prompt = '';
 	let message = '';
 	let failure = '';
@@ -110,18 +112,58 @@
 			});
 		});
 
+	/** Writes a new badge for the operator on the card read just before. */
+	async function writeOn(bridge: NfcBridge, operator: Operator, card: NfcTag) {
+		const { badge } = await post<{ badge: string }>('prepare', { operatorId: operator.id });
+		const tag = await nextCard(tb('presentToWrite'), () => bridge.writeNfc(badge));
+		if (!tag) {
+			return;
+		}
+		// The badge counts only on the card that was checked: another one holds a badge nobody owns.
+		if (tag.uid !== card.uid) {
+			failure = tb('otherCard');
+			return;
+		}
+		// Saved once on the card only: a card that could not be written leaves the old badge working.
+		await post('save', { operatorId: operator.id, badge, overwritten: card.text ?? '' });
+		message = tb('written', { alias: operator.alias });
+		await invalidateAll();
+	}
+
+	/**
+	 * Reads the card before writing on it: an empty card is written, a badge is written over once
+	 * confirmed, anything else is left as it is.
+	 */
 	const writeBadge = (operator: Operator) =>
 		run(async (bridge) => {
-			const { badge } = await post<{ badge: string }>('prepare', { operatorId: operator.id });
-			const tag = await nextCard(tb('present'), () => bridge.writeNfc(badge));
-			if (!tag) {
+			const card = await nextCard(tb('present'), () => bridge.readNfc());
+			if (!card) {
 				return;
 			}
-			// Saved once on the card only: a card that could not be written leaves the old badge working.
-			await post('save', { operatorId: operator.id, badge });
-			message = tb('written', { alias: operator.alias });
-			await invalidateAll();
+			if (!card.text && !card.uri) {
+				await writeOn(bridge, operator, card);
+				return;
+			}
+			const isBadge =
+				!card.uri &&
+				!!card.text &&
+				(await post<{ badge: boolean }>('inspect', { badge: card.text })).badge;
+			if (!isBadge) {
+				failure = tb('notABadge');
+				return;
+			}
+			overwrite = { operator, card };
+			screen = 'confirmOverwrite';
 		});
+
+	function confirmOverwrite() {
+		const pending = overwrite;
+		overwrite = null;
+		screen = 'home';
+		if (pending) {
+			run((bridge) => writeOn(bridge, pending.operator, pending.card));
+		}
+	}
 
 	const eraseBadge = () =>
 		run(async (bridge) => {
@@ -167,6 +209,23 @@
 			type="button"
 			class="btn pos-secondary w-full text-xl py-4"
 			on:click={() => nfc?.cancelNfc().catch(() => undefined)}
+		>
+			{tb('cancel')}
+		</button>
+	{:else if screen === 'confirmOverwrite' && overwrite}
+		<p class="text-xl text-center" role="alert">
+			{tb('overwriteWarning', { alias: overwrite.operator.alias })}
+		</p>
+		<button type="button" class="btn pos-cta w-full text-xl py-4" on:click={confirmOverwrite}>
+			{tb('overwrite')}
+		</button>
+		<button
+			type="button"
+			class="btn pos-secondary w-full text-xl py-4"
+			on:click={() => {
+				overwrite = null;
+				screen = 'home';
+			}}
 		>
 			{tb('cancel')}
 		</button>

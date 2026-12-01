@@ -57,6 +57,15 @@ export const actions = {
 		};
 	},
 
+	/**
+	 * Whether a card that is not empty holds a badge, before writing over it. Its owner is not
+	 * given: whoever writes a badge on someone else's card does not learn whose it was.
+	 */
+	async inspect(event) {
+		await requireSuperAdmin(event);
+		return { badge: isValidBadge(String((await event.request.formData()).get('badge') ?? '')) };
+	},
+
 	/** A new badge for the card about to be written; it counts only once written (`save`). */
 	async prepare(event) {
 		await requireSuperAdmin(event);
@@ -67,7 +76,10 @@ export const actions = {
 		return { badge: newBadgeIdentifier() };
 	},
 
-	/** The card holds the new badge: it replaces the operator's previous one. */
+	/**
+	 * The card holds the new badge: it replaces the operator's previous one. The badge it was
+	 * written over, if any, no longer opens anyone's profile.
+	 */
 	async save(event) {
 		await requireSuperAdmin(event);
 		const data = await event.request.formData();
@@ -75,6 +87,10 @@ export const actions = {
 		const badge = String(data.get('badge') ?? '');
 		if (!operator || !isValidBadge(badge)) {
 			return fail(400, { error: 'unknownOperator' as const });
+		}
+		const previousOwner = await badgeOwner(String(data.get('overwritten') ?? ''));
+		if (previousOwner && !previousOwner.userId.equals(operator._id)) {
+			await removePosBadge(previousOwner.userId);
 		}
 		await setPosBadge(operator._id, badge);
 		return { alias: operator.alias };
