@@ -23,8 +23,10 @@ export async function GET(event) {
 		? getProcessor(payment.processor)?.presentation
 		: undefined;
 	const payload = presentation?.qrPayload?.(payment) ?? payment.address ?? '';
+	// Three modules of white margin in dark mode, one otherwise: the page says which.
+	const margin = event.url.searchParams.get('margin') === '3' ? 3 : 1;
 
-	return new Response((await qrcode.toString(payload, { type: 'svg', margin: 1 })).trim(), {
+	return new Response((await qrcode.toString(payload, { type: 'svg', margin })).trim(), {
 		headers: { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' }
 	});
 }

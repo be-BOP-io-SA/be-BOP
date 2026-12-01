@@ -153,7 +153,7 @@
 			<label class="form-label text-lg">
 				{t('pos.terminal.language')}
 				<select
-					class="form-input text-xl"
+					class="form-input text-xl !h-auto py-2"
 					bind:value={$locale}
 					on:change={() => {
 						document.cookie = `lang=${$locale};path=/;max-age=31536000`;

@@ -2,8 +2,10 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
+	import { browser } from '$app/environment';
 	import { page } from '$app/stores';
 	import { useI18n } from '$lib/i18n';
+	import theme from '$lib/stores/theme';
 	import CancelPayment from './CancelPayment.svelte';
 	import ErrorNotice from '../../ErrorNotice.svelte';
 	import ChangeMethod from './ChangeMethod.svelte';
@@ -216,10 +218,21 @@
 		}
 	});
 
+	// In dark mode the white margin of a QR is three times larger: the customer's phone finds the
+	// code more easily on a dark screen.
+	$: qrMargin =
+		$theme === 'dark' ||
+		($theme === 'system' && browser && matchMedia('(prefers-color-scheme: dark)').matches)
+			? 3
+			: 1;
+
 	let receiptQrSvg = '';
-	$: if (data.status === 'paid' && !receiptQrSvg) {
+	let receiptQrMargin = 0;
+	$: if (data.status === 'paid' && receiptQrMargin !== qrMargin) {
+		const margin = qrMargin;
+		receiptQrMargin = margin;
 		import('qrcode').then(async ({ default: qrcode }) => {
-			receiptQrSvg = await qrcode.toString(data.receiptUrl, { type: 'svg', margin: 1 });
+			receiptQrSvg = await qrcode.toString(data.receiptUrl, { type: 'svg', margin });
 		});
 	}
 </script>
@@ -270,7 +283,11 @@
 		<CancelPayment />
 	{:else if data.status === 'pending'}
 		<!-- Shown for the customer's wallet to scan: the device itself never pays. -->
-		<img src="{$page.url.pathname}/qrcode" alt="QR code" class="w-72 h-72 bg-white" />
+		<img
+			src="{$page.url.pathname}/qrcode?margin={qrMargin}"
+			alt="QR code"
+			class="w-72 h-72 bg-white"
+		/>
 		{#if data.awaitingConfirmation}
 			<p class="text-green-600">
 				{t('order.awaitingConfirmationBitcoin', { count: data.confirmationBlocks })}
