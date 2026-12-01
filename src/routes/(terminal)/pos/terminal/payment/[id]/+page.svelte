@@ -241,9 +241,16 @@
 	<p class="text-sm opacity-70">#{data.number}{data.externalRef ? ` · ${data.externalRef}` : ''}</p>
 	<PriceTag
 		class="text-4xl font-semibold"
-		amount={data.price.amount}
-		currency={data.price.currency}
+		amount={data.total.amount}
+		currency={data.total.currency}
 	/>
+	{#if data.price.currency !== data.total.currency}
+		<PriceTag
+			class="text-xl opacity-70"
+			amount={data.price.amount}
+			currency={data.price.currency}
+		/>
+	{/if}
 
 	{#if data.status === 'pending' && data.method === 'card'}
 		{#if cardBridge}

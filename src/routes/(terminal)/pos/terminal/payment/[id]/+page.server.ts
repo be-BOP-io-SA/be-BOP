@@ -16,6 +16,7 @@ import { availableContactModes } from '$lib/server/contact-modes';
 import { getConfirmationBlocks } from '$lib/server/getConfirmationBlocks';
 import { BoltCardError, payInvoiceWithBoltCard } from '$lib/server/boltcard';
 import { toSatoshis } from '$lib/utils/toSatoshis';
+import { sumCurrency } from '$lib/utils/sumCurrency';
 import type { RequestEvent } from '@sveltejs/kit';
 
 /**
@@ -83,6 +84,11 @@ export async function load(event) {
 		number: posPayment.number,
 		amount: posPayment.amount,
 		tip: posPayment.tip,
+		// The sale and the tip, in the shop's currency: shown above what the method charges.
+		total: {
+			amount: sumCurrency(posPayment.amount.currency, [posPayment.amount, posPayment.tip]),
+			currency: posPayment.amount.currency
+		},
 		externalRef: posPayment.externalRef,
 		method: payment.method,
 		price: payment.price,
