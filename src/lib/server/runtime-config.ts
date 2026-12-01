@@ -85,7 +85,7 @@ const baseConfig = {
 	priceReferenceCurrency: 'SAT' as Currency,
 	accountingCurrency: null as Currency | null,
 	orderNumber: 0,
-	/** Counter behind invoice numbers. Never issues below the invoices already stored (#2743). */
+	/** Counter of invoice numbers, kept at or above the highest stored invoice so none repeats. */
 	invoiceNumber: 0,
 	paymentMethods: { order: [] as PaymentMethod[], disabled: [] as PaymentMethod[] },
 	paymentProcessorPreferences: {} as Partial<Record<PaymentMethod, PaymentProcessor>>,

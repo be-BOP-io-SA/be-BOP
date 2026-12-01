@@ -124,18 +124,8 @@ async function generateOrderNumber(session?: ClientSession): Promise<number> {
 }
 
 /**
- * Next invoice number, from a counter of its own: a single atomic increment cannot hand the same
- * value to two settlements landing together.
- *
- * The highest number already issued is read first and the counter raised to it, so a shop whose
- * counter is behind its own history — a database restored without the counter, or a downgrade
- * that left it behind — issues the number after its last invoice instead of colliding with it.
- * `$max` never moves the counter backwards, so this is safe to run on every settlement, and it
- * writes nothing when the counter is already ahead.
- *
- * Raising and incrementing are two writes, but what makes two numbers distinct is the increment,
- * which is atomic on its own: settlements interleaving between the two still come out with one
- * number each.
+ * Next invoice number from an atomic counter, so two settlements landing together never share one.
+ * The counter is first raised to the highest stored invoice (never lowered), so it cannot fall behind.
  */
 async function generateInvoiceNumber(session?: ClientSession): Promise<number> {
 	const highestIssued = (await lastInvoiceNumber(session)) ?? 0;
