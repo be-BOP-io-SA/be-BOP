@@ -458,6 +458,54 @@ describe('order', () => {
 		});
 	});
 
+	describe('a discount reserved to contact addresses, for a visitor who is not signed in', () => {
+		const LISTED_ADDRESS = 'listed@example.com';
+		const orderTypingAddress = async (address: string, typedAddressMayMatchLists?: boolean) => {
+			const orderId = await createOrder(
+				[{ product: TEST_DISCOUNTED_PRODUCT, quantity: 1 }],
+				'point-of-sale',
+				{
+					locale: 'en',
+					user: { sessionId: 'visitor-session' },
+					notifications: { paymentStatus: { email: address } },
+					userVatCountry: 'FR',
+					shippingAddress: null,
+					...(typedAddressMayMatchLists !== undefined && { typedAddressMayMatchLists })
+				}
+			);
+			return collections.orders.findOne({ _id: orderId });
+		};
+
+		beforeEach(async () => {
+			await collections.discounts.insertOne({
+				_id: crypto.randomUUID(),
+				name: 'listed customers',
+				productIds: [TEST_DISCOUNTED_PRODUCT._id],
+				contactAddresses: [LISTED_ADDRESS],
+				percentage: 20,
+				mode: 'percentage',
+				wholeCatalog: false,
+				beginsAt: new Date(Date.now() - 86_400_000),
+				endsAt: new Date(Date.now() + 86_400_000),
+				createdAt: new Date(),
+				updatedAt: new Date()
+			});
+		});
+
+		it('gives the discount to a listed address typed at checkout', async () => {
+			const order = await orderTypingAddress(LISTED_ADDRESS);
+
+			expect(order?.items[0].discountPercentage).toBe(20);
+		});
+
+		it('keeps the address for the order but gives no discount once too many addresses were tried', async () => {
+			const order = await orderTypingAddress(LISTED_ADDRESS, false);
+
+			expect(order?.items[0].discountPercentage).toBeNull();
+			expect(order?.notifications.paymentStatus).toMatchObject({ email: LISTED_ADDRESS });
+		});
+	});
+
 	it('issues the paid-order effects once when the transition is reached twice', async () => {
 		const orderId = await createOrder(
 			[{ product: TEST_DIGITAL_PRODUCT, quantity: 1 }],

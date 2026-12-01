@@ -1,6 +1,9 @@
 import { getCartFromDb } from '$lib/server/cart';
 import { checkoutPrices } from '$lib/server/checkoutPrices';
+import { availableContactModes } from '$lib/server/contact-modes';
 import { collections } from '$lib/server/database';
+import { validateEmailOrNpub } from '$lib/server/nostr';
+import { contactModesOrEmail } from '$lib/types/ContactMode';
 import { paymentMethods, restrictToProducts } from '$lib/server/payment-methods';
 import { rateLimit } from '$lib/server/rateLimit';
 import { userIdentifier } from '$lib/server/user';
@@ -17,6 +20,10 @@ export const POST = async ({ request, locals }) => {
 	rateLimit(locals.clientIp, 'checkout-prices', 60, { minutes: 5 });
 
 	const { address } = z.object({ address: z.string().trim().max(200) }).parse(await request.json());
+	// Only an address the order itself would accept is looked up, with the check the order uses:
+	// what is not one gets the prices of no address, and costs nothing of the visitor's allowance
+	// (see `mayMatchTypedAddress`, applied in `checkoutPrices`).
+	const contact = validateEmailOrNpub(address, contactModesOrEmail(availableContactModes()));
 
 	const cart = await getCartFromDb({ user: userIdentifier(locals) });
 	const products = await collections.products
@@ -44,7 +51,7 @@ export const POST = async ({ request, locals }) => {
 			paymentMethods({ hasPosOptions: locals.user?.hasPosOptions }),
 			products
 		),
-		checkoutAddress: address
+		checkoutAddress: 'address' in contact ? contact.address : undefined
 	});
 
 	return json({

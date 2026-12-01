@@ -10,6 +10,7 @@ import {
 } from './discount';
 import type { PaymentMethod } from './payment-methods';
 import { freeProductsForUser } from './subscriptions';
+import { mayMatchTypedAddress } from './typedAddressBudget';
 import { subscriptionRightsQuery, userIdentifier } from './user';
 
 /**
@@ -34,6 +35,16 @@ export async function checkoutPrices(params: {
 }) {
 	const user = userIdentifier(params.locals);
 	const checkoutAddress = isAuthenticated(user) ? undefined : params.checkoutAddress || undefined;
+	// Whether this address may be compared with the discounts' lists: the answer must not tell a
+	// listed address from another one to someone trying them one after another.
+	const listAddress =
+		checkoutAddress &&
+		mayMatchTypedAddress(
+			{ ip: params.locals.clientIp, sessionId: params.locals.sessionId },
+			checkoutAddress
+		)
+			? checkoutAddress
+			: undefined;
 	const activeDiscounts = await getActivePercentageDiscounts();
 	const paidSubs = await collections.paidSubscriptions
 		.find({
@@ -51,7 +62,7 @@ export async function checkoutPrices(params: {
 		promoCode: params.promoCode,
 		channel: webChannelForUser(params.locals.user?.hasPosOptions),
 		userContactAddresses: collectUserAddresses(user),
-		checkoutAddress,
+		checkoutAddress: listAddress,
 		cartItems: params.items.map((item) => ({
 			productId: item.product._id,
 			quantity: item.quantity,

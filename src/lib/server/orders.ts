@@ -686,6 +686,13 @@ export async function createOrder(
 			justification: string;
 		};
 		clientIp?: string;
+		/**
+		 * False once the visitor has had too many typed addresses compared with the lists (see
+		 * `mayMatchTypedAddress`): the address they typed stays the order's contact address, but it
+		 * opens no discount and no list. Absent means it may be compared, as for every caller that
+		 * does not take the address from a visitor.
+		 */
+		typedAddressMayMatchLists?: boolean;
 		note?: string;
 		receiptNote?: string;
 		customCheckoutFields?: CollectedCheckoutField[];
@@ -811,9 +818,14 @@ export async function createOrder(
 	}
 
 	// The address typed at checkout answers the lists of a visitor who is not signed in.
+	const typedAddressWithheld = params.typedAddressMayMatchLists === false;
 	await checkCartItems(
 		items,
-		params.cart && { user: params.cart.user, checkoutAddress: email || npubAddress || '' }
+		params.cart && {
+			user: params.cart.user,
+			checkoutAddress: email || npubAddress || '',
+			typedAddressWithheld
+		}
 	);
 
 	const isDigital = products.every((product) => !product.shipping);
@@ -869,7 +881,7 @@ export async function createOrder(
 		deliveryCountry: params.userVatCountry,
 		billingCountry: params.billingAddress?.country,
 		userContactAddresses: collectUserAddresses(params.user),
-		checkoutAddress: email || npubAddress,
+		checkoutAddress: typedAddressWithheld ? undefined : email || npubAddress,
 		cartItems: items.map((i) => ({
 			productId: i.product._id,
 			quantity: i.quantity,

@@ -500,6 +500,8 @@ export async function cartLocks(
 		user?: UserIdentifier;
 		/** The contact address typed at checkout, when the order is being placed */
 		checkoutAddress?: string;
+		/** The address typed is not to be compared with the lists, see `SaleLockContext`. */
+		typedAddressWithheld?: boolean;
 	}
 ): Promise<Map<string, SaleLock[]>> {
 	const products = items.map((item) => item.product);
@@ -522,7 +524,8 @@ export async function cartLocks(
 				// per-person cap alongside what was ordered before.
 				extraQuantityByProductId: quantityInCart,
 				availableByProductId,
-				checkoutAddress: opts.checkoutAddress
+				checkoutAddress: opts.checkoutAddress,
+				typedAddressWithheld: opts.typedAddressWithheld
 		  })
 		: new Map(
 				products

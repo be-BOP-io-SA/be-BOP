@@ -223,6 +223,12 @@ export type SaleLockContext = {
 	 * until then nothing says who they are, so the list does not stop them.
 	 */
 	checkoutAddress?: string;
+	/**
+	 * This visitor has already had too many addresses compared with the lists (see
+	 * `mayMatchTypedAddress`): the address is not compared with them, so it never opens a list.
+	 * It is still the address of the order, which the subscription rights read.
+	 */
+	typedAddressWithheld?: boolean;
 	session?: ClientSession;
 };
 
@@ -453,6 +459,7 @@ export async function evaluateSaleLocks(
 			takenByProductId,
 			pendingSubscriptionOrderIds,
 			checkoutAddress: context?.checkoutAddress,
+			typedAddressWithheld: !!context?.typedAddressWithheld,
 			extraQuantity: context?.extraQuantityByProductId?.[product._id] ?? 0,
 			quantityInCart: context?.quantityInCartByProductId?.[product._id] ?? 0,
 			available: context?.availableByProductId?.[product._id]
@@ -484,6 +491,7 @@ function locksFor(
 		takenByProductId: Map<string, number>;
 		pendingSubscriptionOrderIds: Set<string>;
 		checkoutAddress: string | undefined;
+		typedAddressWithheld: boolean;
 		extraQuantity: number;
 		quantityInCart: number;
 		available: number | undefined;
@@ -499,7 +507,7 @@ function locksFor(
 	// alone not asking them to sign in. Before checkout there is nothing to match them on.
 	const signedIn = ctx.employee || isAuthenticated(user);
 	if (product.whitelist && (signedIn || ctx.checkoutAddress !== undefined)) {
-		const typed = signedIn ? undefined : ctx.checkoutAddress;
+		const typed = signedIn || ctx.typedAddressWithheld ? undefined : ctx.checkoutAddress;
 		const buyer: UserIdentifier | undefined = typed
 			? { ...user, ...(typed.startsWith('npub') ? { npub: typed } : { email: typed }) }
 			: user;

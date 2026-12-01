@@ -91,7 +91,7 @@ function addToCart(item: Product, quantity: number, user: UserIdentifier) {
 function checkCart(
 	item: Product,
 	quantity: number,
-	opts: { user: UserIdentifier; checkoutAddress?: string }
+	opts: { user: UserIdentifier; checkoutAddress?: string; typedAddressWithheld?: boolean }
 ) {
 	return refusalOf(() => checkCartItems([{ quantity, product: item }], opts));
 }
@@ -138,6 +138,15 @@ describe('evaluateSaleLocks', () => {
 			expect(await codesFor(LISTED, anonymous)).toEqual([]);
 			expect(await typedAtCheckout(LISTED, 'alice@example.com')).toEqual([]);
 			expect(await typedAtCheckout(LISTED, 'bob@example.com')).toEqual(['NOT_WHITELISTED']);
+		});
+
+		it('does not compare the address typed by a visitor who tried too many with the list', async () => {
+			const withheld = { checkoutAddress: 'alice@example.com', typedAddressWithheld: true };
+			// Listed or not, the answer is the same: the address opens nothing, and says nothing.
+			expect(await codesFor(LISTED, anonymous, withheld)).toEqual(['NOT_WHITELISTED']);
+			expect(
+				await codesFor(LISTED, anonymous, { ...withheld, checkoutAddress: 'bob@example.com' })
+			).toEqual(['NOT_WHITELISTED']);
 		});
 
 		it('lets nobody through when every source is empty', async () => {
@@ -246,6 +255,21 @@ describe('checkCartItems with sale locks', () => {
 		const alices = { user: anonymous, checkoutAddress: 'alice@example.com' };
 		const bobs = { user: anonymous, checkoutAddress: 'bob@example.com' };
 		expect(await checkCart(LISTED, 1, alices)).toBe(undefined);
+		expect(await checkCart(LISTED, 1, bobs)).toBe('NOT_WHITELISTED');
+	});
+
+	it('refuses a listed address typed by a visitor who tried too many, as it refuses any other', async () => {
+		const alices = {
+			user: anonymous,
+			checkoutAddress: 'alice@example.com',
+			typedAddressWithheld: true
+		};
+		const bobs = {
+			user: anonymous,
+			checkoutAddress: 'bob@example.com',
+			typedAddressWithheld: true
+		};
+		expect(await checkCart(LISTED, 1, alices)).toBe('NOT_WHITELISTED');
 		expect(await checkCart(LISTED, 1, bobs)).toBe('NOT_WHITELISTED');
 	});
 

@@ -30,6 +30,7 @@ import { isAuthenticated, webChannelForUser } from '$lib/server/discount';
 import { validateEmailOrNpub } from '$lib/server/nostr.js';
 import type { JsonObject } from 'type-fest';
 import { rateLimit } from '$lib/server/rateLimit.js';
+import { mayMatchTypedAddress } from '$lib/server/typedAddressBudget';
 import { cmsFromContent } from '$lib/server/cms';
 import { omit } from '$lib/utils/omit.js';
 import { set } from '$lib/utils/set';
@@ -581,6 +582,13 @@ export const actions = {
 		const customCheckoutFields = collectCheckoutFieldValues(enabledCheckoutFields, json);
 
 		rateLimit(locals.clientIp, 'email', 10, { minutes: 1 });
+		// The order must not tell a listed address from another to someone trying them one after
+		// another, as the price shown at checkout must not: see `mayMatchTypedAddress`.
+		const typedAddress = email || npubAddress;
+		const typedAddressMayMatchLists =
+			!typedAddress ||
+			isAuthenticated(userIdentifier(locals)) ||
+			mayMatchTypedAddress({ ip: locals.clientIp, sessionId: locals.sessionId }, typedAddress);
 		let orderId = '';
 		try {
 			await withTransaction(async (session) => {
@@ -641,6 +649,7 @@ export const actions = {
 						...(note && { note: note.noteContent }),
 						...(customCheckoutFields.length && { customCheckoutFields }),
 						...(agreements.allowCollectIP && { clientIp: locals.clientIp }),
+						typedAddressMayMatchLists,
 						...(locals.user?.hasPosOptions &&
 							runtimeConfig.deliveryFees.allowFreeForPOS &&
 							offerDeliveryFees && { reasonOfferDeliveryFees }),
