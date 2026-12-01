@@ -16,6 +16,7 @@ export async function load(event) {
 			who: `${apiKey.name} · ${operator.alias}`,
 			session: runtimeConfig.posSession.enabled && operator.actions.includes('zReport'),
 			statusTicket: operator.actions.includes('xReport'),
+			zHistory: runtimeConfig.posSession.enabled && operator.actions.includes('zHistory'),
 			badges: operator.superAdmin,
 			locales: runtimeConfig.languages
 		}

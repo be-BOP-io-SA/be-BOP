@@ -2300,6 +2300,7 @@
 				"attachRef": "Attach a reference",
 				"xReport": "X report",
 				"zReport": "Z report",
+				"zHistory": "Z history",
 				"unlock": "Leave locked mode"
 			},
 			"generatePin": "Generate",
@@ -3385,6 +3386,12 @@
 			"pinOrBadge": "Type your PIN or present your badge.",
 			"presentBadge": "Present your badge.",
 			"tillClosedAskZ": "The till is closed, please ask an employee with the rights on the Z to open it.",
+			"zHistory": {
+				"title": "🧾 Z history",
+				"closedAt": "Z of {date}",
+				"closedBy": "Closed by {alias}",
+				"empty": "No closed session."
+			},
 			"badgeAdmin": {
 				"read": "Read a badge",
 				"write": "Write a badge",

@@ -2300,6 +2300,7 @@
 				"attachRef": "Associar uma referência",
 				"xReport": "Relatório X",
 				"zReport": "Relatório Z",
+				"zHistory": "Histórico dos Z",
 				"unlock": "Sair do modo bloqueado"
 			},
 			"generatePin": "Gerar",
@@ -3385,6 +3386,12 @@
 			"pinOrBadge": "Introduza o seu PIN ou aproxime o seu crachá.",
 			"presentBadge": "Aproxime o seu crachá.",
 			"tillClosedAskZ": "O caixa está fechado, fale com um funcionário com os direitos sobre o Z para abri-lo.",
+			"zHistory": {
+				"title": "🧾 Histórico dos Z",
+				"closedAt": "Z de {date}",
+				"closedBy": "Fechada por {alias}",
+				"empty": "Nenhuma sessão fechada."
+			},
 			"badgeAdmin": {
 				"read": "Ler um crachá",
 				"write": "Escrever um crachá",

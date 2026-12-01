@@ -2300,6 +2300,7 @@
 				"attachRef": "Referenz zuordnen",
 				"xReport": "X-Bericht",
 				"zReport": "Z-Bericht",
+				"zHistory": "Z-Verlauf",
 				"unlock": "Gesperrten Modus verlassen"
 			},
 			"generatePin": "Generieren",
@@ -3385,6 +3386,12 @@
 			"pinOrBadge": "Geben Sie Ihre PIN ein oder halten Sie Ihren Badge an.",
 			"presentBadge": "Halten Sie Ihren Badge an.",
 			"tillClosedAskZ": "Die Kasse ist geschlossen, bitte wenden Sie sich an einen Mitarbeiter mit den Rechten für den Z, um sie zu öffnen.",
+			"zHistory": {
+				"title": "🧾 Z-Verlauf",
+				"closedAt": "Z vom {date}",
+				"closedBy": "Geschlossen von {alias}",
+				"empty": "Keine geschlossene Sitzung."
+			},
 			"badgeAdmin": {
 				"read": "Badge lesen",
 				"write": "Badge beschreiben",

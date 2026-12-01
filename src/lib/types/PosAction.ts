@@ -10,6 +10,8 @@ export const POS_ACTIONS = [
 	'attachRef',
 	'xReport',
 	'zReport',
+	/** Read the Z tickets of the till sessions already closed. */
+	'zHistory',
 	'unlock'
 ] as const;
 export type PosAction = (typeof POS_ACTIONS)[number];

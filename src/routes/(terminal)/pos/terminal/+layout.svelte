@@ -119,6 +119,11 @@
 				<span class="grow text-left">{t('pos.terminal.xTitle')}</span>
 			</a>
 		{/if}
+		{#if data.menu.zHistory}
+			<a href="{HOME}/z" class={link}>
+				<span class="grow text-left">{t('pos.terminal.zHistory.title')}</span>
+			</a>
+		{/if}
 		{#if data.menu.badges}
 			<a href="{HOME}/badges" class={link}>
 				<IconBadge class="w-6 h-6" />
