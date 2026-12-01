@@ -61,6 +61,7 @@ function generateVariables(themeData: ThemeData) {
 	};
 }
 
+// Raise THEME_CSS_FORMAT when the CSS this generates changes: browsers keep the file for a year.
 function generateCss(themeData: ThemeData) {
 	const { nonColors, darkModeColors, lightModeColors } = generateVariables(themeData);
 
