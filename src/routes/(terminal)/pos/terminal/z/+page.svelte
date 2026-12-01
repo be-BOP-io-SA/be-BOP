@@ -14,10 +14,13 @@
 <main class="flex-1 flex flex-col items-center gap-4 p-4 body-mainPlan">
 	<h1 class="text-2xl">{t('pos.terminal.zHistory.title')}</h1>
 	{#each data.sessions as session}
-		<a href="/pos/terminal/z/{session.id}" class="btn pos-secondary w-full max-w-sm py-3">
-			<span class="block text-xl">{closedAt(session.closedAt)}</span>
+		<a
+			href="/pos/terminal/z/{session.id}"
+			class="btn pos-secondary w-full max-w-sm flex flex-col py-3"
+		>
+			<span class="text-xl">{closedAt(session.closedAt)}</span>
 			{#if session.closedBy}
-				<span class="block text-sm">
+				<span class="text-sm">
 					{t('pos.terminal.zHistory.closedBy', { alias: session.closedBy })}
 				</span>
 			{/if}
