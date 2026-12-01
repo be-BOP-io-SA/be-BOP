@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { browser } from '$app/environment';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { enhance } from '$app/forms';
 	import { page } from '$app/stores';
@@ -32,6 +33,58 @@
 	$: languageOptions = (data.menu?.locales ?? [])
 		.map((code) => ({ code, name: languageNames[code as LanguageKey] ?? code }))
 		.sort((a, b) => a.name.localeCompare(b.name, $locale));
+
+	// Each operator finds the terminal in their own language and theme, kept on this device.
+	type Prefs = { theme?: 'light' | 'dark' | 'system'; lang?: string };
+	const LANG_RELOADED = 'pos-terminal-lang-reloaded';
+	const prefsKey = (operatorId: string) => `pos-terminal-prefs-${operatorId}`;
+	function readPrefs(operatorId: string): Prefs {
+		try {
+			return JSON.parse(localStorage.getItem(prefsKey(operatorId)) ?? '{}');
+		} catch {
+			return {};
+		}
+	}
+	function savePrefs() {
+		if (!data.menu) {
+			return;
+		}
+		try {
+			const prefs: Prefs = { theme: $theme, lang: $locale };
+			localStorage.setItem(prefsKey(data.menu.operatorId), JSON.stringify(prefs));
+		} catch {
+			// Without storage, the choice lasts until the page is reloaded.
+		}
+	}
+	let prefsOf = '';
+	$: if (browser && data.menu && data.menu.operatorId !== prefsOf) {
+		prefsOf = data.menu.operatorId;
+		applyPrefs(prefsOf, data.menu.locales);
+	}
+	function applyPrefs(operatorId: string, locales: string[]) {
+		const prefs = readPrefs(operatorId);
+		if (!prefs.theme && !prefs.lang) {
+			// First sign-in on this device: what is shown now becomes theirs.
+			savePrefs();
+			return;
+		}
+		if (prefs.theme && prefs.theme !== $theme) {
+			$theme = prefs.theme;
+		}
+		if (prefs.lang && prefs.lang !== $locale && locales.includes(prefs.lang)) {
+			// The page reloads once in their language; never again if the server keeps another one.
+			try {
+				if (sessionStorage.getItem(LANG_RELOADED) === `${operatorId}:${prefs.lang}`) {
+					return;
+				}
+				sessionStorage.setItem(LANG_RELOADED, `${operatorId}:${prefs.lang}`);
+			} catch {
+				return;
+			}
+			document.cookie = `lang=${prefs.lang};path=/;max-age=31536000`;
+			window.location.reload();
+		}
+	}
 
 	const HOME = '/pos/terminal';
 	const MENU_AFTER_RELOAD = 'pos-terminal-menu-open';
@@ -147,7 +200,10 @@
 						? 'ring-4 ring-[#31a5dc]'
 						: ''}"
 					aria-pressed={$theme === option.value}
-					on:click={() => ($theme = option.value)}
+					on:click={() => {
+						$theme = option.value;
+						savePrefs();
+					}}
 				>
 					<svelte:component this={option.icon} class="w-6 h-6" />
 					<span class="text-sm">{t(option.label)}</span>
@@ -162,6 +218,7 @@
 					bind:value={$locale}
 					on:change={() => {
 						document.cookie = `lang=${$locale};path=/;max-age=31536000`;
+						savePrefs();
 						try {
 							sessionStorage.setItem(MENU_AFTER_RELOAD, '1');
 						} catch {

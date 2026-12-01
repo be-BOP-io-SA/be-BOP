@@ -14,6 +14,7 @@ export async function load(event) {
 	return {
 		menu: {
 			who: `${apiKey.name} · ${operator.alias}`,
+			operatorId: operator._id.toHexString(),
 			session: runtimeConfig.posSession.enabled && operator.actions.includes('zReport'),
 			statusTicket: operator.actions.includes('xReport'),
 			zHistory: runtimeConfig.posSession.enabled && operator.actions.includes('zHistory'),
