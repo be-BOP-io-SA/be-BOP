@@ -33,8 +33,9 @@ export async function load({ params, setHeaders }) {
 		total: { amount: total, currency: posPayment.amount.currency },
 		method: payment.method,
 		processor: payment.processor ? PROCESSORS[payment.processor]?.label ?? payment.processor : '',
-		// Only a real transaction: the invoice of a Lightning payment is not one.
 		transactionId: payment.transactions?.[0]?.id,
+		// A Lightning payment has no transaction: its invoice identifies it, as a txid does on-chain.
+		lightningInvoice: payment.method === 'lightning' ? payment.address : undefined,
 		sats: Math.round(sats),
 		// The rate of the payment: what one bitcoin was worth in the main currency.
 		rate:

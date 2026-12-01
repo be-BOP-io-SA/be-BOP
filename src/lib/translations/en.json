@@ -3188,6 +3188,7 @@
 			"total": "Total",
 			"method": "Payment method",
 			"transactionId": "Transaction ID",
+			"lightningInvoice": "Lightning invoice",
 			"sats": "Amount in sats",
 			"rate": "1 BTC =",
 			"ref": "Till reference",

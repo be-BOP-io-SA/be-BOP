@@ -48,6 +48,9 @@
 		{#if data.transactionId}
 			<dt>{t('pos.receipt.transactionId')}</dt>
 			<dd class="break-all font-mono text-xs">{data.transactionId}</dd>
+		{:else if data.lightningInvoice}
+			<dt>{t('pos.receipt.lightningInvoice')}</dt>
+			<dd class="break-all font-mono text-xs">{data.lightningInvoice}</dd>
 		{/if}
 		<dt>{t('pos.receipt.sats')}</dt>
 		<dd>

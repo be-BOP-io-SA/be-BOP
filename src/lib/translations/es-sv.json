@@ -3216,6 +3216,7 @@
 			"total": "Total",
 			"method": "Medio de pago",
 			"transactionId": "ID de transacción",
+			"lightningInvoice": "Factura Lightning",
 			"sats": "Importe en sats",
 			"rate": "1 BTC =",
 			"ref": "Referencia de caja",
