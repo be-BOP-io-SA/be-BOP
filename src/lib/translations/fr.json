@@ -3384,6 +3384,7 @@
 			"boltCardListening": "Ou présentez une carte Bolt au dos de l’appareil.",
 			"pinOrBadge": "Tapez votre PIN ou passez votre badge.",
 			"presentBadge": "Passez votre badge.",
+			"tillClosedAskZ": "La caisse est fermée, merci de voir avec un employé ayant les droits sur le Z pour l'ouvrir.",
 			"badgeAdmin": {
 				"read": "Lire un badge",
 				"write": "Écrire un badge",

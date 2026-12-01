@@ -3384,6 +3384,7 @@
 			"boltCardListening": "O acerque una tarjeta Bolt a la parte trasera del dispositivo.",
 			"pinOrBadge": "Escriba su PIN o acerque su credencial.",
 			"presentBadge": "Acerque su credencial.",
+			"tillClosedAskZ": "La caja está cerrada, por favor consulte con un empleado que tenga los derechos sobre el Z para abrirla.",
 			"badgeAdmin": {
 				"read": "Leer una credencial",
 				"write": "Escribir una credencial",

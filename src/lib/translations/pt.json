@@ -3384,6 +3384,7 @@
 			"boltCardListening": "Ou aproxime um cartão Bolt da parte de trás do dispositivo.",
 			"pinOrBadge": "Introduza o seu PIN ou aproxime o seu crachá.",
 			"presentBadge": "Aproxime o seu crachá.",
+			"tillClosedAskZ": "O caixa está fechado, fale com um funcionário com os direitos sobre o Z para abri-lo.",
 			"badgeAdmin": {
 				"read": "Ler um crachá",
 				"write": "Escrever um crachá",

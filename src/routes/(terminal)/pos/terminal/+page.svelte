@@ -283,11 +283,10 @@
 				</button>
 			</form>
 		{/if}
+	{:else if data.tillClosed}
+		<!-- Whoever may open the till is sent to its opening page: this operator cannot open it. -->
+		<p class="text-xl text-center max-w-sm" role="alert">{t('pos.terminal.tillClosedAskZ')}</p>
 	{:else}
-		{#if data.tillClosed}
-			<p class="text-red-500 text-center" role="alert">{t('pos.terminal.errors.tillClosed')}</p>
-		{/if}
-
 		<!-- A refused payment is explained where the method is chosen, and only there. -->
 		{#if form?.error && step === 'method'}
 			{#if form.error === 'failed'}

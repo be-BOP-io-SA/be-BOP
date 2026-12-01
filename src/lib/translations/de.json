@@ -3384,6 +3384,7 @@
 			"boltCardListening": "Oder eine Bolt Card an die Rückseite des Geräts halten.",
 			"pinOrBadge": "Geben Sie Ihre PIN ein oder halten Sie Ihren Badge an.",
 			"presentBadge": "Halten Sie Ihren Badge an.",
+			"tillClosedAskZ": "Die Kasse ist geschlossen, bitte wenden Sie sich an einen Mitarbeiter mit den Rechten für den Z, um sie zu öffnen.",
 			"badgeAdmin": {
 				"read": "Badge lesen",
 				"write": "Badge beschreiben",
