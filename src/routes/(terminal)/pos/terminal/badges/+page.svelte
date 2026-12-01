@@ -198,7 +198,7 @@
 	});
 </script>
 
-<main class="flex-1 flex flex-col items-center gap-4 p-4 w-full max-w-sm mx-auto">
+<main class="flex-1 flex flex-col items-center justify-center gap-4 p-4 w-full max-w-sm mx-auto">
 	<h1 class="text-2xl">{t('pos.terminal.badges')}</h1>
 
 	{#if mounted && !nfc}

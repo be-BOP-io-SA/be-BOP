@@ -11,7 +11,7 @@
 		});
 </script>
 
-<main class="flex-1 flex flex-col items-center gap-4 p-4 body-mainPlan">
+<main class="flex-1 flex flex-col items-center justify-center gap-4 p-4 body-mainPlan">
 	<h1 class="text-2xl">{t('pos.terminal.zHistory.title')}</h1>
 	{#each data.sessions as session}
 		<a

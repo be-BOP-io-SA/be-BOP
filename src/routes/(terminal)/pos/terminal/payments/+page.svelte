@@ -72,7 +72,7 @@
 	}
 </script>
 
-<main class="flex-1 flex flex-col items-center gap-4 p-4 body-mainPlan">
+<main class="flex-1 flex flex-col items-center justify-center gap-4 p-4 body-mainPlan">
 	<div class="w-full max-w-sm flex items-center justify-between gap-2">
 		<h1 class="text-2xl">{t('pos.terminal.paidPayments')}</h1>
 		{#if data.paid.length}

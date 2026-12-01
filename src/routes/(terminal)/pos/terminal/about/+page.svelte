@@ -29,7 +29,7 @@
 		value ? t('pos.terminal.about.yes') : t('pos.terminal.about.no');
 </script>
 
-<main class="flex-1 flex flex-col items-center gap-4 p-4 body-mainPlan">
+<main class="flex-1 flex flex-col items-center justify-center gap-4 p-4 body-mainPlan">
 	<TerminalBrand server={data.server} />
 	<h1 class="text-2xl">{t('pos.terminal.about.title')}</h1>
 
