@@ -2151,6 +2151,8 @@
 			"enabledLabel": "API attivata",
 			"enabledHint": "Disattivata per impostazione predefinita. Finché lo è, ogni indirizzo /api/v1 risponde come se non esistesse, compresi stato di salute, documentazione e immagini dei prodotti, e nessuna chiave funziona. Prepara qui le tue chiavi, poi seleziona questa casella quando sei pronto. Deselezionarla chiude i flussi di eventi aperti.",
 			"enabledSaved": "Disponibilità dell'API aggiornata.",
+			"enabledExperimental": "L'API è una funzionalità sperimentale: può cambiare o smettere di funzionare senza preavviso. Non farci affidamento per attività critiche.",
+			"enabledConfirm": "L'API è una funzionalità sperimentale e può cambiare o smettere di funzionare senza preavviso. Attivarla comunque?",
 			"disabledBanner": "API disattivata",
 			"listIntro": "Chiavi machine-to-machine per l'API HTTP pubblica. Il secret viene mostrato una sola volta.",
 			"keysSectionTitle": "Chiavi",

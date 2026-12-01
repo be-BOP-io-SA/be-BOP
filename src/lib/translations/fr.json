@@ -2151,6 +2151,8 @@
 			"enabledLabel": "API activée",
 			"enabledHint": "Désactivée par défaut. Tant qu'elle l'est, chaque adresse /api/v1 répond comme si elle n'existait pas, y compris l'état de santé, la documentation et les images des produits, et aucune clé ne fonctionne. Préparez vos clés ici, puis cochez cette case quand vous êtes prêt. Décocher ferme les flux d'événements ouverts.",
 			"enabledSaved": "Disponibilité de l'API mise à jour.",
+			"enabledExperimental": "L'API est une fonctionnalité expérimentale : elle peut changer ou cesser de fonctionner sans préavis. Ne comptez pas dessus pour un usage critique.",
+			"enabledConfirm": "L'API est une fonctionnalité expérimentale et peut changer ou cesser de fonctionner sans préavis. L'activer quand même ?",
 			"disabledBanner": "API désactivée",
 			"listIntro": "Clés machine-à-machine pour l’API HTTP publique. Le secret n’est affiché qu’une fois.",
 			"keysSectionTitle": "Clés",

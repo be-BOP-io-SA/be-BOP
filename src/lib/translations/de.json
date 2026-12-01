@@ -2151,6 +2151,8 @@
 			"enabledLabel": "API aktiviert",
 			"enabledHint": "Standardmäßig aus. Solange sie aus ist, antwortet jede /api/v1-Adresse, als gäbe es sie nicht, auch Health, Dokumentation und Produktbilder, und kein Schlüssel funktioniert. Bereiten Sie hier Ihre Schlüssel vor und haken Sie dieses Feld an, wenn Sie bereit sind. Wird es abgehakt, schließen sich die offenen Ereignisströme.",
 			"enabledSaved": "Verfügbarkeit der API aktualisiert.",
+			"enabledExperimental": "Die API ist eine experimentelle Funktion: Sie kann sich ohne Vorankündigung ändern oder ausfallen. Verlassen Sie sich nicht darauf für kritische Abläufe.",
+			"enabledConfirm": "Die API ist eine experimentelle Funktion und kann sich ohne Vorankündigung ändern oder ausfallen. Trotzdem aktivieren?",
 			"disabledBanner": "API deaktiviert",
 			"listIntro": "Machine-to-machine-Schlüssel für die öffentliche HTTP-API. Secrets werden nur einmal angezeigt.",
 			"keysSectionTitle": "Schlüssel",

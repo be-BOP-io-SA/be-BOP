@@ -2151,6 +2151,8 @@
 			"enabledLabel": "API ativada",
 			"enabledHint": "Desativada por predefinição. Enquanto o estiver, cada endereço /api/v1 responde como se não existisse, incluindo o estado de saúde, a documentação e as imagens dos produtos, e nenhuma chave funciona. Prepare aqui as suas chaves e marque esta caixa quando estiver pronto. Desmarcá-la fecha os fluxos de eventos abertos.",
 			"enabledSaved": "Disponibilidade da API atualizada.",
+			"enabledExperimental": "A API é uma funcionalidade experimental: pode mudar ou deixar de funcionar sem aviso prévio. Não dependa dela para nada crítico.",
+			"enabledConfirm": "A API é uma funcionalidade experimental e pode mudar ou deixar de funcionar sem aviso prévio. Ativá-la mesmo assim?",
 			"disabledBanner": "API desativada",
 			"listIntro": "Chaves machine-to-machine para a API HTTP publica. O secret e mostrado so uma vez.",
 			"keysSectionTitle": "Chaves",

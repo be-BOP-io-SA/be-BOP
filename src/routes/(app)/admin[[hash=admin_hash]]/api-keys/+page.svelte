@@ -6,6 +6,15 @@
 	export let form;
 	const { t } = useI18n();
 
+	let enabledChecked = data.apiEnabled;
+
+	function confirmEnabling(event: SubmitEvent) {
+		// Only the switch from off to on needs asking; saving it as it already is does not.
+		if (enabledChecked && !data.apiEnabled && !confirm(t('admin.apiKeys.enabledConfirm'))) {
+			event.preventDefault();
+		}
+	}
+
 	function statusLabel(key: (typeof data.keys)[number]) {
 		if (key.revokedAt) {
 			return t('admin.apiKeys.statusRevoked');
@@ -48,12 +57,20 @@
 		{#if form?.enabledSuccess}
 			<div class="alert alert-success">{t('admin.apiKeys.enabledSaved')}</div>
 		{/if}
-		<form method="post" action="?/updateEnabled" class="flex flex-col gap-3">
+		<form
+			method="post"
+			action="?/updateEnabled"
+			class="flex flex-col gap-3"
+			on:submit={confirmEnabling}
+		>
 			<label class="checkbox-label">
-				<input type="checkbox" name="enabled" class="form-checkbox" checked={data.apiEnabled} />
+				<input type="checkbox" name="enabled" class="form-checkbox" bind:checked={enabledChecked} />
 				{t('admin.apiKeys.enabledLabel')}
 			</label>
 			<p class="text-xs opacity-70">{t('admin.apiKeys.enabledHint')}</p>
+			{#if enabledChecked}
+				<div class="alert-warning" role="status">{t('admin.apiKeys.enabledExperimental')}</div>
+			{/if}
 			<input
 				type="submit"
 				class="btn body-mainCTA self-start w-auto text-base"
