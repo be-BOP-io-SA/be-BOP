@@ -124,7 +124,30 @@
 	}
 
 	const link = 'btn pos-secondary flex items-center gap-3 text-xl py-4';
+
+	// A swipe to the left or to the right opens the menu, and closes it: mostly sideways, long enough.
+	const SWIPE_MIN_PX = 60;
+	let swipeStart: { x: number; y: number } | null = null;
+	function swipeBegin(event: TouchEvent) {
+		const touch = event.touches[0];
+		swipeStart = event.touches.length === 1 ? { x: touch.clientX, y: touch.clientY } : null;
+	}
+	function swipeEnd(event: TouchEvent) {
+		const start = swipeStart;
+		swipeStart = null;
+		const touch = event.changedTouches[0];
+		if (!start || !touch || !data.menu) {
+			return;
+		}
+		const dx = Math.abs(touch.clientX - start.x);
+		const dy = Math.abs(touch.clientY - start.y);
+		if (dx >= SWIPE_MIN_PX && dx > 2 * dy) {
+			menuOpen = !menuOpen && !waiting;
+		}
+	}
 </script>
+
+<svelte:window on:touchstart={swipeBegin} on:touchend={swipeEnd} />
 
 <div class="min-h-screen flex flex-col body-mainPlan">
 	{#if data.menu}
