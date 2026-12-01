@@ -2250,6 +2250,8 @@
 			"tip": "Trinkgeld",
 			"method": "Zahlungsart",
 			"status": "Status",
+			"all": "Alle",
+			"filter": "Filtern",
 			"ref": "Kassenreferenz",
 			"device": "Terminal",
 			"overpaid": "Überzahlung:",

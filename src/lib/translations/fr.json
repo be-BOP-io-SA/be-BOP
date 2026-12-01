@@ -2250,6 +2250,8 @@
 			"tip": "Pourboire",
 			"method": "Moyen",
 			"status": "État",
+			"all": "Tous",
+			"filter": "Filtrer",
 			"ref": "Référence caisse",
 			"device": "Terminal",
 			"overpaid": "Trop-perçu :",

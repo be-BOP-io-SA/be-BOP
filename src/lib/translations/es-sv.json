@@ -2250,6 +2250,8 @@
 			"tip": "Propina",
 			"method": "Medio",
 			"status": "Estado",
+			"all": "Todos",
+			"filter": "Filtrar",
 			"ref": "Referencia de caja",
 			"device": "Terminal",
 			"overpaid": "Pago en exceso:",

@@ -2250,6 +2250,8 @@
 			"tip": "Tip",
 			"method": "Method",
 			"status": "Status",
+			"all": "All",
+			"filter": "Filter",
 			"ref": "Till reference",
 			"device": "Terminal",
 			"overpaid": "Overpaid:",

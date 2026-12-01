@@ -2250,6 +2250,8 @@
 			"tip": "Fooi",
 			"method": "Methode",
 			"status": "Status",
+			"all": "Alle",
+			"filter": "Filteren",
 			"ref": "Kassareferentie",
 			"device": "Terminal",
 			"overpaid": "Te veel betaald:",

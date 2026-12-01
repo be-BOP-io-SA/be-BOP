@@ -2250,6 +2250,8 @@
 			"tip": "Mancia",
 			"method": "Metodo",
 			"status": "Stato",
+			"all": "Tutti",
+			"filter": "Filtra",
 			"ref": "Riferimento cassa",
 			"device": "Terminale",
 			"overpaid": "Pagato in eccesso:",

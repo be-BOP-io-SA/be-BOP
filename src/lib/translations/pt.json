@@ -2250,6 +2250,8 @@
 			"tip": "Gorjeta",
 			"method": "Meio",
 			"status": "Estado",
+			"all": "Todos",
+			"filter": "Filtrar",
 			"ref": "Referência da caixa",
 			"device": "Terminal",
 			"overpaid": "Pago em excesso:",

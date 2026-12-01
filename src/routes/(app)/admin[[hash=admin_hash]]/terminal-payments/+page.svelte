@@ -40,6 +40,35 @@
 	<button type="submit" class="btn btn-black">{t('admin.terminalPayments.export')}</button>
 </form>
 
+<form method="get" class="flex flex-wrap gap-2 items-end">
+	{#if data.onlyNoRef}
+		<input type="hidden" name="noRef" value="1" />
+	{/if}
+	<label class="form-label">
+		{t('admin.terminalPayments.method')}
+		<select name="method" class="form-input">
+			<option value="">{t('admin.terminalPayments.all')}</option>
+			{#each data.methods as method}
+				<option value={method} selected={method === data.method}>
+					{t(`checkout.paymentMethod.${method}`)}
+				</option>
+			{/each}
+		</select>
+	</label>
+	<label class="form-label">
+		{t('admin.terminalPayments.status')}
+		<select name="status" class="form-input">
+			<option value="">{t('admin.terminalPayments.all')}</option>
+			{#each data.statuses as status}
+				<option value={status} selected={status === data.status}>
+					{t(`order.paymentStatus.${status}`)}
+				</option>
+			{/each}
+		</select>
+	</label>
+	<button type="submit" class="btn btn-black">{t('admin.terminalPayments.filter')}</button>
+</form>
+
 <a href={data.onlyNoRef ? '?' : '?noRef=1'} class="underline self-start">
 	{data.onlyNoRef ? t('admin.terminalPayments.showAll') : t('admin.terminalPayments.showNoRef')}
 </a>

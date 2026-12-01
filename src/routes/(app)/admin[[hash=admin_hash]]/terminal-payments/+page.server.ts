@@ -1,12 +1,26 @@
 import { error } from '@sveltejs/kit';
+import type { Filter } from 'mongodb';
 import { z } from 'zod';
+import { ALL_PAYMENT_METHODS } from '$lib/server/payment-methods';
+import { ORDER_PAYMENT_STATUSES } from '$lib/types/Order';
+import type { PosPayment } from '$lib/types/PosPayment';
+import { typedInclude } from '$lib/utils/typedIncludes';
 import { collections } from '$lib/server/database';
 import { setExternalRef } from '$lib/server/pos-payments';
 import { employeeFromLocals } from '$lib/server/accounting-log';
 
-/** The payments taken on terminals, newest first. */
+/** The payments taken on terminals, newest first, filtered by method and by status if asked. */
 export async function load({ url }) {
-	const filter = url.searchParams.get('noRef') === '1' ? { noExternalRef: true } : {};
+	const onlyNoRef = url.searchParams.get('noRef') === '1';
+	const method = url.searchParams.get('method') ?? '';
+	const status = url.searchParams.get('status') ?? '';
+	const filter: Filter<PosPayment> = {
+		...(onlyNoRef && { noExternalRef: true }),
+		...(typedInclude(ALL_PAYMENT_METHODS, method) && { 'payment.method': method }),
+		...(typedInclude(ORDER_PAYMENT_STATUSES, status) && { 'payment.status': status })
+	};
+	// The methods the terminals have taken payments with: the only ones worth filtering on.
+	const methods: string[] = await collections.posPayments.distinct('payment.method');
 	const payments = await collections.posPayments
 		.find(filter)
 		.sort({ createdAt: -1 })
@@ -14,7 +28,11 @@ export async function load({ url }) {
 		.toArray();
 
 	return {
-		onlyNoRef: url.searchParams.get('noRef') === '1',
+		onlyNoRef,
+		method,
+		status,
+		methods: methods.sort(),
+		statuses: ORDER_PAYMENT_STATUSES,
 		payments: payments.map((p) => ({
 			_id: p._id,
 			number: p.number,
