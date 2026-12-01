@@ -94,14 +94,21 @@
 				<span>{t('admin.armPos.badge')}</span>
 				<code>{user.badge.prefix}…</code>
 				<span>{new Date(user.badge.createdAt).toLocaleDateString($locale)}</span>
-				<span>{user.badge.suspended ? t('admin.armPos.suspended') : t('admin.armPos.active')}</span>
-				<form method="post" action="?/suspendBadge">
-					<input type="hidden" name="userId" value={user._id} />
-					<input type="hidden" name="suspended" value={user.badge.suspended ? 'false' : 'true'} />
-					<button type="submit" class="underline">
-						{user.badge.suspended ? t('admin.armPos.reactivate') : t('admin.armPos.suspend')}
-					</button>
-				</form>
+				<!-- An account disabled in ARM has its badge disabled too, and is enabled again in ARM. -->
+				<span>
+					{user.disabled || user.badge.suspended
+						? t('admin.armPos.suspended')
+						: t('admin.armPos.active')}
+				</span>
+				{#if !user.disabled}
+					<form method="post" action="?/suspendBadge">
+						<input type="hidden" name="userId" value={user._id} />
+						<input type="hidden" name="suspended" value={user.badge.suspended ? 'false' : 'true'} />
+						<button type="submit" class="underline">
+							{user.badge.suspended ? t('admin.armPos.reactivate') : t('admin.armPos.suspend')}
+						</button>
+					</form>
+				{/if}
 				<form method="post" action="?/removeBadge">
 					<input type="hidden" name="userId" value={user._id} />
 					<button type="submit" class="underline text-red-500">{t('admin.armPos.remove')}</button>
