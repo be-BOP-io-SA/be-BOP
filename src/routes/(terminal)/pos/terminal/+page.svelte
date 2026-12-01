@@ -224,15 +224,19 @@
 					</output>
 					<div class="grid grid-cols-3 gap-3 w-full">
 						{#each KEYS as key}
-							<button
-								type="button"
-								class="btn pos-key text-2xl py-4"
-								on:click={() => pressPin(key)}
-								disabled={key === '00'}
-								aria-label={key === 'erase' ? t('pos.terminal.erase') : key}
-							>
-								{key === 'erase' ? '⌫' : key === '00' ? '' : key}
-							</button>
+							<!-- A PIN has no 00: its place stays empty, so that the 0 stays under the 8. -->
+							{#if key === '00'}
+								<span></span>
+							{:else}
+								<button
+									type="button"
+									class="btn pos-key text-2xl py-4"
+									on:click={() => pressPin(key)}
+									aria-label={key === 'erase' ? t('pos.terminal.erase') : key}
+								>
+									{key === 'erase' ? '⌫' : key}
+								</button>
+							{/if}
 						{/each}
 					</div>
 					<button
