@@ -56,6 +56,37 @@
 		}
 	}
 
+	// A long press on the erase key clears all that was typed: the amount, or the tip on its step.
+	const LONG_PRESS_MS = 500;
+	let longEraseTimer: ReturnType<typeof setTimeout> | undefined;
+	let longErased = false;
+	function startLongErase(key: string) {
+		if (key !== 'erase') {
+			return;
+		}
+		longErased = false;
+		clearTimeout(longEraseTimer);
+		longEraseTimer = setTimeout(() => {
+			longErased = true;
+			if (step === 'tip') {
+				tipDigits = '';
+			} else {
+				amountDigits = '';
+			}
+		}, LONG_PRESS_MS);
+	}
+	function stopLongErase() {
+		clearTimeout(longEraseTimer);
+	}
+	/** A key tapped; the release of a long press on erase does not erase one more digit. */
+	function tap(key: string) {
+		if (key === 'erase' && longErased) {
+			longErased = false;
+			return;
+		}
+		press(key);
+	}
+
 	// Tap to Pay does not work on a phone in developer mode: the app says whether it is on, and the
 	// card is then not offered.
 	let developerMode = false;
@@ -290,7 +321,12 @@
 					<button
 						type="button"
 						class="btn pos-key text-2xl py-4"
-						on:click={() => press(key)}
+						on:pointerdown={() => startLongErase(key)}
+						on:pointerup={stopLongErase}
+						on:pointerleave={stopLongErase}
+						on:pointercancel={stopLongErase}
+						on:contextmenu|preventDefault
+						on:click={() => tap(key)}
 						aria-label={key === 'erase' ? t('pos.terminal.erase') : key}
 					>
 						{key === 'erase' ? '⌫' : key}

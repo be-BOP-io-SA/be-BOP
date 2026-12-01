@@ -190,6 +190,15 @@
 {/if}
 
 <style>
+	/* A long press on a button of the terminal selects no text and opens no menu of the phone. */
+	:global(.btn.pos-key),
+	:global(.btn.pos-cta),
+	:global(.btn.pos-cta2),
+	:global(.btn.pos-secondary) {
+		-webkit-user-select: none;
+		user-select: none;
+		-webkit-touch-callout: none;
+	}
 	/* The colors of the be-BOP logo: light blue for the main action, navy for the second one and the keys' lines. */
 	:global(.btn.pos-key) {
 		background-color: #ffffff;
