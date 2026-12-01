@@ -17,6 +17,7 @@
 	import { useI18n } from '$lib/i18n';
 	import NotificationAddressInput from '$lib/components/NotificationAddressInput.svelte';
 	import { contactModesOrEmail } from '$lib/types/ContactMode';
+	import { parseContactAddress } from '$lib/utils/contactAddress';
 	import Trans from '$lib/components/Trans.svelte';
 	import CmsDesign from '$lib/components/CmsDesign.svelte';
 	import { formatBookedDates } from '$lib/utils/formatBookedDates.js';
@@ -121,12 +122,21 @@
 		| { discountByContext: typeof data.discountByContext; freeProductUnits: Record<string, number> }
 		| undefined;
 	let pricesTimer: ReturnType<typeof setTimeout> | undefined;
+	// Each address is asked about once: going back to one already answered asks nothing.
+	const pricesByAddress = new Map<string, NonNullable<typeof pricesForAddress>>();
 	$: askPricesForAddress(addresses.paymentStatus);
 	function askPricesForAddress(typed: string | undefined) {
-		const address = typed?.trim() ?? '';
 		clearTimeout(pricesTimer);
-		if (!browser || !data.contactAddressCounts || !address) {
+		// Nothing is asked while the address is being typed: only once it is one the order accepts.
+		const parsed = parseContactAddress(typed, contactModes);
+		if (!browser || !data.contactAddressCounts || 'error' in parsed) {
 			pricesForAddress = undefined;
+			return;
+		}
+		const address = parsed.address;
+		const known = pricesByAddress.get(address.toLowerCase());
+		if (known) {
+			pricesForAddress = known;
 			return;
 		}
 		pricesTimer = setTimeout(async () => {
@@ -135,10 +145,14 @@
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ address })
 			});
-			if (response.ok && (addresses.paymentStatus?.trim() ?? '') === address) {
+			const current = parseContactAddress(addresses.paymentStatus, contactModes);
+			if (response.ok && 'address' in current && current.address === address) {
 				pricesForAddress = await response.json();
+				if (pricesForAddress) {
+					pricesByAddress.set(address.toLowerCase(), pricesForAddress);
+				}
 			}
-		}, 400);
+		}, 800);
 	}
 	$: discountTable = pricesForAddress?.discountByContext ?? data.discountByContext;
 	$: contextDiscountMap = baseMethod
