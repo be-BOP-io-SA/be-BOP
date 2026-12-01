@@ -305,6 +305,16 @@ export async function checkPosPayment(posPayment: PosPayment): Promise<PosPaymen
 			return { ...posPayment, payment: { ...payment, status: result.status } };
 		}
 		case 'pending': {
+			// A transaction seen before the payment is settled is kept: its receipt gives its txid
+			// even if the payment is canceled afterwards.
+			const transactions = result.transactions?.length ? result.transactions : undefined;
+			const idsOf = (list?: { id: string }[]) => (list ?? []).map((t) => t.id).join(',');
+			if (transactions && idsOf(transactions) !== idsOf(payment.transactions)) {
+				await collections.posPayments.updateOne(
+					{ _id: posPayment._id, 'payment.status': 'pending' },
+					{ $set: { 'payment.transactions': transactions, updatedAt: now } }
+				);
+			}
 			const awaitingConfirmation = !!result.provisional;
 			const missing = result.state?.mempoolMissingSince;
 			const mempoolMissingSince = missing instanceof Date ? missing : undefined;
@@ -330,7 +340,12 @@ export async function checkPosPayment(posPayment: PosPayment): Promise<PosPaymen
 			}
 			return {
 				...posPayment,
-				payment: { ...payment, awaitingConfirmation, mempoolMissingSince }
+				payment: {
+					...payment,
+					...(transactions && { transactions }),
+					awaitingConfirmation,
+					mempoolMissingSince
+				}
 			};
 		}
 	}
