@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { ObjectId } from 'mongodb';
 import { cleanDb } from './test-utils';
-import { collections, withTransaction } from './database';
+import { collections } from './database';
 import { migrations } from './migrations';
 import { runtimeConfig } from './runtime-config';
 import {
@@ -326,28 +326,85 @@ describe('consent opt-ins', () => {
 	});
 
 	describe('migration of the existing answers', () => {
-		it('gathers a customer file holding an e-mail and an npub into one record with both', async () => {
-			await cleanDb();
-			await collections.personalInfo.insertOne({
-				_id: new ObjectId(),
-				email: EMAIL.address,
-				npub: NPUB.address,
-				newsletter: { seller: true, partner: true }
-			} as never);
+		async function migrate() {
 			const migration = migrations.find((m) =>
 				m._id.equals(new ObjectId('6b35c2a0e92e590e85af2834'))
 			);
-
-			if (!migration) {
-				throw new Error('migration not found');
+			if (!migration || !('batched' in migration && migration.batched)) {
+				throw new Error('batched migration not found');
 			}
+			await migration.run();
+		}
 
-			await withTransaction((session) => migration.run(session));
+		async function insertFile(fields: Record<string, unknown>, updatedAt: string) {
+			await collections.personalInfo.insertOne({
+				_id: new ObjectId(),
+				...fields,
+				createdAt: new Date(updatedAt),
+				updatedAt: new Date(updatedAt)
+			} as never);
+		}
+
+		it('gathers a customer file holding an e-mail and an npub into one record with both', async () => {
+			await cleanDb();
+			await insertFile(
+				{ email: EMAIL.address, npub: NPUB.address, newsletter: { seller: true, partner: true } },
+				'2026-01-01'
+			);
+
+			await migrate();
 
 			const record = await findConsentRecord(EMAIL);
 			expect(record).toMatchObject({ email: EMAIL.address, npub: NPUB.address });
 			expect(record?.optinIds.sort()).toEqual(['partner', 'seller']);
 			expect((await findConsentRecord(NPUB))?._id).toEqual(record?._id);
+		});
+
+		it('keeps the most recent answer of an address several files hold, never adding them up', async () => {
+			await cleanDb();
+			await insertFile(
+				{ email: EMAIL.address, newsletter: { seller: true, partner: false } },
+				'2025-03-01'
+			);
+			await insertFile(
+				{ user: { email: EMAIL.address }, newsletter: { seller: false, partner: true } },
+				'2025-10-01'
+			);
+
+			await migrate();
+
+			expect((await findConsentRecord(EMAIL))?.optinIds).toEqual(['partner']);
+		});
+
+		it('withdraws everything when the most recent file of an address unticked everything', async () => {
+			await cleanDb();
+			await insertFile(
+				{ user: { email: EMAIL.address }, newsletter: { seller: false, partner: false } },
+				'2025-10-01'
+			);
+			await insertFile(
+				{ email: EMAIL.address, newsletter: { seller: true, partner: false } },
+				'2025-03-01'
+			);
+
+			await migrate();
+
+			expect((await findConsentRecord(EMAIL))?.optinIds ?? []).toEqual([]);
+		});
+
+		it('finds the address of a customer signed in with Google & co', async () => {
+			await cleanDb();
+			await insertFile(
+				{
+					user: { ssoIds: ['google:paul'], secondaryEmails: [EMAIL.address] },
+					newsletter: { seller: true, partner: false }
+				},
+				'2025-10-01'
+			);
+
+			await migrate();
+
+			expect((await findConsentRecord(EMAIL))?.optinIds).toEqual(['seller']);
 		});
 	});
 });

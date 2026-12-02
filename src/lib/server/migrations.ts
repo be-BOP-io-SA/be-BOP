@@ -8,6 +8,7 @@ import { ORIGIN } from '$lib/server/env-config';
 import type { PosPaymentSubtype } from '$lib/types/PosPaymentSubtype';
 import { CURRENCIES, FRACTION_DIGITS_PER_CURRENCY } from '$lib/types/Currency';
 import type { SubscriptionDuration } from '$lib/types/SubscriptionDuration';
+import type { PersonalInfo } from '$lib/types/PersonalInfo';
 import {
 	DEFAULT_CMS_PAGES,
 	buildDefaultCmsPageFields,
@@ -1138,67 +1139,107 @@ export const migrations = [
 	{
 		_id: new ObjectId('6b35c2a0e92e590e85af2834'),
 		name: 'Gather customer opt-in answers into one consent record per address (issue #2834)',
-		run: async (session: ClientSession) => {
-			// A customer file that holds both an e-mail and an npub gives a record carrying both: the
-			// customer finds it whichever way they sign in, and their first save keeps one address.
-			const files = await collections.personalInfo
+		// One transaction over every customer file outlives MongoDB's 60-second limit on a large shop,
+		// and then fails at every start without ever getting through: the files go in batches, each
+		// committed on its own. A run cut short starts over, which rewrites the same answers.
+		batched: true,
+		run: async () => {
+			// Oldest first: for an address several files hold, the most recent answer is written last
+			// and wins, a withdrawal included. Answers are never added up across files.
+			const files = collections.personalInfo
 				.find(
-					{
-						$or: [{ 'newsletter.seller': true }, { 'newsletter.partner': true }]
-					},
-					{ session }
+					{ newsletter: { $exists: true } },
+					{ projection: { email: 1, npub: 1, user: 1, newsletter: 1 } }
 				)
-				.toArray();
-
-			for (const file of files) {
-				const email = file.email || file.user?.email;
-				const npub = file.npub || file.user?.npub;
-				if (!email && !npub) {
-					continue;
+				.sort({ updatedAt: 1, _id: 1 });
+			let batch: PersonalInfo[] = [];
+			for await (const file of files) {
+				batch.push(file);
+				if (batch.length === CONSENT_MIGRATION_BATCH_SIZE) {
+					await migrateConsentAnswers(batch);
+					batch = [];
 				}
-				const optinIds = [
-					...(file.newsletter?.seller ? [LEGACY_CONSENT_OPTIN_IDS.seller] : []),
-					...(file.newsletter?.partner ? [LEGACY_CONSENT_OPTIN_IDS.partner] : [])
-				];
-				const existing =
-					(email && (await collections.consentRecords.findOne({ email }, { session }))) ||
-					(npub && (await collections.consentRecords.findOne({ npub }, { session }))) ||
-					null;
-				const now = new Date();
-				if (existing) {
-					const npubFree =
-						npub &&
-						!existing.npub &&
-						!(await collections.consentRecords.findOne({ npub }, { session }));
-					await collections.consentRecords.updateOne(
-						{ _id: existing._id },
-						{
-							$set: {
-								optinIds: [...new Set([...existing.optinIds, ...optinIds])],
-								...(email && !existing.email && { email }),
-								...(npubFree && { npub }),
-								updatedAt: now
-							}
-						},
-						{ session }
-					);
-				} else {
-					await collections.consentRecords.insertOne(
-						{
-							_id: new ObjectId(),
-							...(email && { email }),
-							...(npub && { npub }),
-							optinIds: [...new Set(optinIds)],
-							createdAt: now,
-							updatedAt: now
-						},
-						{ session }
-					);
-				}
+			}
+			if (batch.length) {
+				await migrateConsentAnswers(batch);
 			}
 		}
 	}
 ];
+
+const CONSENT_MIGRATION_BATCH_SIZE = 1000;
+const LEGACY_OPTIN_IDS: string[] = [
+	LEGACY_CONSENT_OPTIN_IDS.seller,
+	LEGACY_CONSENT_OPTIN_IDS.partner
+];
+
+/**
+ * Writes the newsletter answers of a batch of customer files to the consent records, in one
+ * transaction. A file holding both an e-mail and an npub gives a record carrying both: the
+ * customer finds it whichever way they sign in, and their first save keeps one address. A
+ * customer who signed in with Google, Facebook & co holds their address among the secondary ones.
+ */
+async function migrateConsentAnswers(files: PersonalInfo[]): Promise<void> {
+	await withTransaction(async (session) => {
+		for (const file of files) {
+			const email = file.email || file.user?.email || file.user?.secondaryEmails?.[0];
+			const npub = file.npub || file.user?.npub;
+			if (!email && !npub) {
+				continue;
+			}
+			const optinIds: string[] = [
+				...(file.newsletter?.seller ? [LEGACY_CONSENT_OPTIN_IDS.seller] : []),
+				...(file.newsletter?.partner ? [LEGACY_CONSENT_OPTIN_IDS.partner] : [])
+			];
+			const existing =
+				(email && (await collections.consentRecords.findOne({ email }, { session }))) ||
+				(npub && (await collections.consentRecords.findOne({ npub }, { session }))) ||
+				null;
+			const now = new Date();
+			if (existing) {
+				const npubFree =
+					npub &&
+					!existing.npub &&
+					!(await collections.consentRecords.findOne({ npub }, { session }));
+				// This file is more recent than the one that wrote the record: its answer replaces the
+				// historical opt-ins, and any other opt-in the record holds is kept.
+				const withdrawn = LEGACY_OPTIN_IDS.filter(
+					(id) => !optinIds.includes(id) && existing.acceptedAt?.[id]
+				);
+				await collections.consentRecords.updateOne(
+					{ _id: existing._id },
+					{
+						$set: {
+							optinIds: [
+								...existing.optinIds.filter((id) => !LEGACY_OPTIN_IDS.includes(id)),
+								...optinIds
+							],
+							...(email && !existing.email && { email }),
+							...(npubFree && { npub }),
+							updatedAt: now
+						},
+						...(withdrawn.length > 0 && {
+							$unset: Object.fromEntries(withdrawn.map((id) => [`acceptedAt.${id}`, '']))
+						})
+					},
+					{ session }
+				);
+			} else if (optinIds.length) {
+				await collections.consentRecords.insertOne(
+					{
+						_id: new ObjectId(),
+						...(email && { email }),
+						...(npub && { npub }),
+						optinIds,
+						createdAt: now,
+						updatedAt: now
+					},
+					{ session }
+				);
+			}
+		}
+	});
+}
 
 /**
  * Migrations cannot import runtimeConfig: runtime-config.ts imports runMigrations, which
@@ -1259,6 +1300,19 @@ export async function runMigrations() {
 
 		for (const migration of migrationsToRun) {
 			console.log('running migration', migration.name);
+			if ('batched' in migration && migration.batched) {
+				// It commits its own batches: recorded once the last one is done, so that a run cut
+				// short starts over at the next start.
+				await migration.run();
+				await collections.migrations.insertOne({
+					_id: migration._id,
+					name: migration.name,
+					createdAt: new Date(),
+					updatedAt: new Date()
+				});
+				console.log('done');
+				continue;
+			}
 			await withTransaction(async (session) => {
 				await collections.migrations.insertOne(
 					{
