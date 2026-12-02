@@ -229,7 +229,7 @@
 
 	$: amountAvailable = Math.max(
 		Math.min(
-			(data.product.stock?.available ?? Infinity) - quantityAlreadyInCart,
+			(data.availableToVisitor ?? Infinity) - quantityAlreadyInCart,
 			(data.product.maxQuantityPerOrder || DEFAULT_MAX_QUANTITY_PER_ORDER) - quantityAlreadyInCart,
 			// What this person may still take. Offering more than this made the picker propose a
 			// quantity the cart was bound to refuse.

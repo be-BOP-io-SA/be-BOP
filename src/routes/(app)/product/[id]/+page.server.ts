@@ -335,6 +335,10 @@ export const load = async ({ params, url, parent, locals }) => {
 	// The list of authorised customers never leaves the server: the page only needs to know the
 	// product is locked, and the reason, both of which travel in `saleLocks`.
 	const productForPage = withoutWhitelist(product);
+	// The cached stock counts every cart's reservation, this visitor's own included: the page
+	// subtracts what their cart holds, so it reads the stock left once their reservations are
+	// put back, as the cart does.
+	const availableByProductId = await resolveAvailableAmounts([product], userIdentifier(locals));
 
 	return {
 		forcedVariations,
@@ -383,12 +387,15 @@ export const load = async ({ params, url, parent, locals }) => {
 								.map((item) => item.quantity)
 						)
 					},
-					availableByProductId: await resolveAvailableAmounts([product], userIdentifier(locals))
+					availableByProductId
 				})
 			).get(product._id) ?? [],
 		// How many more units this person may take, so the quantity picker cannot offer a number
 		// the cart will refuse. Undefined on an uncapped product.
 		maxPerUserRemaining: await remainingForUser(product, userIdentifier(locals)),
+		// Units still sellable to this visitor, their own reservations put back. Undefined for a
+		// product without stock.
+		availableToVisitor: availableByProductId[product._id] as number | undefined,
 		showCheckoutButton: runtimeConfig.checkoutButtonOnProductPage,
 		priceHistoryEnabled: runtimeConfig.priceHistoryEnabled,
 		websiteShortDescription: product.shortDescription,
