@@ -510,7 +510,6 @@ export const actions = {
 			throw error(400, 'You must acknowledge that you offer delivery fees and add a justification');
 		}
 
-		await recordConsentChoice({ locals, formData, typedAddress: typedConsentAddress });
 		const physicalFullyPaid =
 			locals.user?.hasPosOptions && runtimeConfig.defaultOnLocation
 				? z
@@ -704,6 +703,14 @@ export const actions = {
 				}
 			}
 			throw err;
+		}
+		// Only an order actually placed records the opt-ins ticked with it: a submit the checks above
+		// refuse, or an order that fails, leaves the customer's choice as it was. The order exists by
+		// now: a choice that cannot be saved must not turn it into an error page.
+		try {
+			await recordConsentChoice({ locals, formData, typedAddress: typedConsentAddress });
+		} catch (err) {
+			console.error('Could not record the opt-ins ticked at checkout:', err);
 		}
 		throw redirect(303, `/order/${orderId}${displayHeadless}`);
 	}
