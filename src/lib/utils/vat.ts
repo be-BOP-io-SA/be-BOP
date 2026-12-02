@@ -4,6 +4,12 @@ import type { ObjectId } from 'mongodb';
 
 /**
  * Computes the VAT rate for a product considering custom VAT profiles
+ *
+ * Every rate the shop shows or bills goes through here — a product, a delivery fee, and
+ * whatever fee is added next. That is deliberate: the shop-wide exemption is settled once,
+ * at the top of this function, so a new kind of fee inherits it without anyone remembering to
+ * ask: a shop with "Disable VAT for my be-BOP" is shown no rate, and a VAT-included price it
+ * enters is never divided by a tax it does not charge.
  */
 export function computeVatRate(params: {
 	productVatProfileId: string | ObjectId | undefined;
@@ -14,7 +20,13 @@ export function computeVatRate(params: {
 	bebopCountry: CountryAlpha2 | undefined;
 	userCountry: CountryAlpha2 | undefined;
 	vatSingleCountry: boolean;
+	/** "Disable VAT for my be-BOP". Nothing is taxed, whatever the country or profile says. */
+	vatExempted: boolean;
 }): number {
+	if (params.vatExempted) {
+		return 0;
+	}
+
 	const country = params.vatSingleCountry
 		? params.bebopCountry
 		: params.userCountry ?? params.bebopCountry;

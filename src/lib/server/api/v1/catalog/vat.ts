@@ -41,7 +41,8 @@ export async function loadCatalogVatRates(products: Product[]): Promise<Map<stri
 				vatProfiles: profiles,
 				bebopCountry: runtimeConfig.vatCountry,
 				userCountry: undefined,
-				vatSingleCountry: true
+				vatSingleCountry: true,
+				vatExempted: runtimeConfig.vatExempted
 			})
 		);
 	}
