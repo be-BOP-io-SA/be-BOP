@@ -165,6 +165,7 @@ describe('the two historical opt-ins (#2834)', () => {
 		expect(partner).toMatchObject({ enabled: true, sortOrder: 1 });
 		expect(seller?.label).toBeTruthy();
 		expect(seller?.translations?.fr?.label).toBeTruthy();
+		expect(seller?.translations?.en?.label).toBe(seller?.label);
 		expect(seller?.versions).toHaveLength(1);
 	});
 

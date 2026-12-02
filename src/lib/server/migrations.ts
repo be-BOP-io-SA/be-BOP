@@ -77,10 +77,10 @@ export async function ensureDefaultConsentOptins(session?: ClientSession): Promi
 	const now = new Date();
 	for (const optin of legacy) {
 		const translations: Partial<Record<LanguageKey, ConsentOptinTranslatableFields>> = {};
+		// Every language gets its translation, English included: the label shown is then the one
+		// written for that language, whatever the label an employee gives the opt-in.
 		for (const locale of locales) {
-			if (locale !== 'en') {
-				translations[locale] = { label: defaultLanguageText(locale, optin.key) };
-			}
+			translations[locale] = { label: defaultLanguageText(locale, optin.key) };
 		}
 		await collections.consentOptins.updateOne(
 			{ _id: optin._id },
