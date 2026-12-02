@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { isHttpError } from '@sveltejs/kit';
 import { cleanDb, createDiscount, createPaidSubscription } from './test-utils';
-import { collections, withTransaction } from './database';
+import { collections } from './database';
 import { migrations } from './migrations';
 import { ObjectId } from 'mongodb';
 import {
@@ -700,10 +700,10 @@ describe('order', () => {
 			const migration = migrations.find((m) =>
 				m._id.equals(new ObjectId('6ae41fff6f246a84e7340f05'))
 			);
-			if (!migration) {
-				throw new Error('Migration for #2738 not found');
+			if (!migration || !('batched' in migration && migration.batched)) {
+				throw new Error('Migration for #2738 not found, or not run outside a transaction');
 			}
-			await withTransaction((session) => migration.run(session));
+			await migration.run();
 
 			const stored = await collections.orders.findOne({ _id: order._id });
 			const stranded = stored?.payments.find((p) => p._id.equals(strandedId));

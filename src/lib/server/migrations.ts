@@ -1098,6 +1098,9 @@ export const migrations = [
 	{
 		_id: new ObjectId('6ae41fff6f246a84e7340f05'),
 		name: 'Cancel pending payments left on fully paid orders (issue #2738)',
+		// Outside the transaction runMigrations opens for a migration: held open over every order,
+		// that one would outlive MongoDB's 60-second limit on a large shop and fail the start.
+		batched: true,
 		run: async () => {
 			// Imported here and not at the top: runtime-config imports this module, so a
 			// static import of orders.ts would close the cycle at load time.
@@ -1182,6 +1185,19 @@ export async function runMigrations() {
 
 		for (const migration of migrationsToRun) {
 			console.log('running migration', migration.name);
+			if ('batched' in migration && migration.batched) {
+				// It commits its own batches: recorded once the last one is done, so that a run cut
+				// short starts over at the next start.
+				await migration.run();
+				await collections.migrations.insertOne({
+					_id: migration._id,
+					name: migration.name,
+					createdAt: new Date(),
+					updatedAt: new Date()
+				});
+				console.log('done');
+				continue;
+			}
 			await withTransaction(async (session) => {
 				await collections.migrations.insertOne(
 					{
