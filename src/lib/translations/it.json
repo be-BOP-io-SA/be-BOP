@@ -1779,8 +1779,6 @@
 				"maxPerPerson": "Quantità massima per persona",
 				"noLimit": "Nessun limite",
 				"maxPerPersonHint": "Conteggiata su tutti gli ordini del cliente, non per ordine. Lasciare vuoto per non fissare alcun limite. Gli ordini in attesa di pagamento sono conteggiati, e compilarlo richiede che il cliente sia autenticato.",
-				"posOverride": "Consentire al POS di vendere oltre questo limite",
-				"posOverrideHint": "Al POS la sessione appartiene al venditore e non all'acquirente, quindi il limite conterebbe la persona sbagliata. Lasciare deselezionato per applicare il limite ovunque.",
 				"subscriptionMax": "Quantità massima per persona: {max}. Un abbonamento è limitato a uno per persona e per prodotto.",
 				"whoCanOrder": "Chi può ordinare",
 				"requiresAuthentication": "Il cliente deve essere autenticato per ordinare questo prodotto",

@@ -664,7 +664,6 @@ export async function cmsFromContent(
 							| 'requiresAuthentication'
 							| 'whitelist'
 							| 'maxQuantityPerUser'
-							| 'posOverridesMaxQuantityPerUser'
 							| 'subscriptionReminderSeconds'
 							| 'price'
 							| 'name'

@@ -66,11 +66,6 @@ export interface Product extends Timestamps, ProductTranslatableFields {
 		allowEmployees: boolean;
 	};
 	/**
-	 * Lets the counter ring the product up beyond the per-person cap. The seller serves whoever
-	 * stands in front of them, and the counter's own account is not the buyer's.
-	 */
-	posOverridesMaxQuantityPerUser?: boolean;
-	/**
 	 * How many units the same person may take across their whole history, not per order.
 	 * Unset leaves the product uncapped. Subscriptions ignore the stored value: they are
 	 * capped at one per person by a rule that predates this property.

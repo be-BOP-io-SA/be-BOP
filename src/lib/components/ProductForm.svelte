@@ -1616,18 +1616,6 @@
 						>
 					</label>
 
-					<label class="checkbox-label">
-						<input
-							class="form-checkbox"
-							type="checkbox"
-							name="posOverridesMaxQuantityPerUser"
-							checked={product.posOverridesMaxQuantityPerUser ?? false}
-						/>
-						{t('admin.productForm.saleLocks.posOverride')}
-					</label>
-					<span class="text-sm text-gray-600"
-						>{t('admin.productForm.saleLocks.posOverrideHint')}</span
-					>
 				{:else}
 					<p class="text-sm text-gray-600">
 						{t('admin.productForm.saleLocks.subscriptionMax', {

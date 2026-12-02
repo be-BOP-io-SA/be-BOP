@@ -1779,8 +1779,6 @@
 				"maxPerPerson": "Cantidad máxima por persona",
 				"noLimit": "Sin límite",
 				"maxPerPersonHint": "Se cuenta sobre todos los pedidos del cliente, no por pedido. Déjelo vacío para no fijar ningún límite. Los pedidos pendientes de pago cuentan, y rellenarlo exige que el cliente esté autenticado.",
-				"posOverride": "Permitir que el POS venda por encima de este límite",
-				"posOverrideHint": "En el POS, la sesión es la del vendedor y no la del comprador, por lo que el límite contaría a la persona equivocada. Déjelo sin marcar para aplicar el límite en todas partes.",
 				"subscriptionMax": "Cantidad máxima por persona: {max}. Una suscripción está limitada a una por persona y por producto.",
 				"whoCanOrder": "Quién puede pedir",
 				"requiresAuthentication": "El cliente debe estar autenticado para pedir este producto",

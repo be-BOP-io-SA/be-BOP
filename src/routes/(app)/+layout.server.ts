@@ -136,7 +136,6 @@ export async function load(params) {
 							| 'requiresAuthentication'
 							| 'whitelist'
 							| 'maxQuantityPerUser'
-							| 'posOverridesMaxQuantityPerUser'
 							| 'subscriptionReminderSeconds'
 							| 'isTicket'
 							| 'vatProfileId'

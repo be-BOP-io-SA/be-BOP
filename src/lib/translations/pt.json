@@ -1779,8 +1779,6 @@
 				"maxPerPerson": "Quantidade máxima por pessoa",
 				"noLimit": "Sem limite",
 				"maxPerPersonHint": "Contada em todas as encomendas do cliente, não por encomenda. Deixe vazio para não haver limite. As encomendas a aguardar pagamento contam, e preenchê-lo exige que o cliente esteja autenticado.",
-				"posOverride": "Permitir que o POS venda acima deste limite",
-				"posOverrideHint": "No POS, a sessão pertence ao vendedor e não ao comprador, por isso o limite contaria a pessoa errada. Deixe desmarcado para aplicar o limite em todo o lado.",
 				"subscriptionMax": "Quantidade máxima por pessoa: {max}. Uma subscrição está limitada a uma por pessoa e por produto.",
 				"whoCanOrder": "Quem pode encomendar",
 				"requiresAuthentication": "O cliente tem de estar autenticado para encomendar este produto",

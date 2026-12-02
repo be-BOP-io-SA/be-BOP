@@ -1779,8 +1779,6 @@
 				"maxPerPerson": "Maximale hoeveelheid per persoon",
 				"noLimit": "Geen limiet",
 				"maxPerPersonHint": "Geteld over alle bestellingen van de klant, niet per bestelling. Laat leeg voor geen limiet. Bestellingen die op betaling wachten tellen mee, en het invullen vereist dat de klant is aangemeld.",
-				"posOverride": "De POS toestaan boven deze limiet te verkopen",
-				"posOverrideHint": "Op de POS hoort de sessie bij de verkoper, niet bij de koper, dus de limiet zou de verkeerde persoon tellen. Laat uitgevinkt om de limiet overal toe te passen.",
 				"subscriptionMax": "Maximale hoeveelheid per persoon: {max}. Een abonnement is beperkt tot één per persoon en per product.",
 				"whoCanOrder": "Wie kan bestellen",
 				"requiresAuthentication": "De klant moet aangemeld zijn om dit product te bestellen",

@@ -139,7 +139,6 @@ export type ProductWithSaleLocks = Pick<
 	| 'requiresAuthentication'
 	| 'whitelist'
 	| 'maxQuantityPerUser'
-	| 'posOverridesMaxQuantityPerUser'
 	| 'subscriptionReminderSeconds'
 	| 'maxQuantityPerOrder'
 	| 'stock'
@@ -157,7 +156,6 @@ export const SALE_LOCK_PROJECTION = {
 	requiresAuthentication: 1,
 	whitelist: 1,
 	maxQuantityPerUser: 1,
-	posOverridesMaxQuantityPerUser: 1,
 	subscriptionReminderSeconds: 1,
 	maxQuantityPerOrder: 1,
 	stock: 1,
@@ -170,7 +168,6 @@ const STORED_SALE_LOCK_FIELDS = [
 	'requiresAuthentication',
 	'whitelist',
 	'maxQuantityPerUser',
-	'posOverridesMaxQuantityPerUser',
 	'subscriptionReminderSeconds',
 	'maxQuantityPerOrder'
 ] as const satisfies ReadonlyArray<keyof ProductWithSaleLocks>;
@@ -369,11 +366,11 @@ export async function evaluateSaleLocks(
 	const products = await withStoredSaleLocks(productsHandedIn, session);
 	const employee = isEmployee(user);
 
-	// A per-person cap read from a till would count the seller instead of the buyer. Whether the
-	// cap steps aside for them is the shop's call, product by product.
+	// A per-person cap read from a till would count the seller instead of the buyer: it is a
+	// setting of the web shop, and the till sells beyond it. A subscription stays one per person.
 	const seller = isPosSeller(user);
 	const capWaivedForSellerOn = (product: ProductWithSaleLocks) =>
-		seller && !!product.posOverridesMaxQuantityPerUser;
+		seller && product.type !== 'subscription';
 
 	// Two different questions. Whether a subscription already occupies someone's single slot is
 	// a refusal, and the browser session counts for it — that is how an anonymous buyer is
@@ -615,7 +612,7 @@ export async function remainingForUser(
 	session?: ClientSession
 ): Promise<number | undefined> {
 	const max = maxQuantityPerUser(product);
-	if (max === undefined || !user || (isPosSeller(user) && product.posOverridesMaxQuantityPerUser)) {
+	if (max === undefined || !user || (isPosSeller(user) && product.type !== 'subscription')) {
 		return undefined;
 	}
 

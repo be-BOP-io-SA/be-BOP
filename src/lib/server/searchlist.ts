@@ -187,7 +187,6 @@ type ProductHit = Pick<
 	| 'requiresAuthentication'
 	| 'whitelist'
 	| 'maxQuantityPerUser'
-	| 'posOverridesMaxQuantityPerUser'
 	| 'subscriptionReminderSeconds'
 	| 'mobile'
 >;

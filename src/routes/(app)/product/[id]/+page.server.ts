@@ -156,7 +156,6 @@ async function fetchProduct(
 	| 'requiresAuthentication'
 	| 'whitelist'
 	| 'maxQuantityPerUser'
-	| 'posOverridesMaxQuantityPerUser'
 	| 'subscriptionReminderSeconds'
 	| 'tagIds'
 	| 'subscriptionDuration'

@@ -1779,8 +1779,6 @@
 				"maxPerPerson": "Maximale Menge pro Person",
 				"noLimit": "Keine Begrenzung",
 				"maxPerPersonHint": "Gezählt über alle Bestellungen des Kunden, nicht pro Bestellung. Leer lassen für keine Begrenzung. Bestellungen, die auf Zahlung warten, werden mitgezählt, und das Ausfüllen setzt voraus, dass der Kunde angemeldet ist.",
-				"posOverride": "Dem POS erlauben, über diese Grenze hinaus zu verkaufen",
-				"posOverrideHint": "Am POS gehört die Sitzung dem Verkäufer, nicht dem Käufer, daher würde die Grenze die falsche Person zählen. Nicht ankreuzen, um die Grenze überall anzuwenden.",
 				"subscriptionMax": "Maximale Menge pro Person: {max}. Ein Abonnement ist auf eines pro Person und pro Produkt begrenzt.",
 				"whoCanOrder": "Wer bestellen kann",
 				"requiresAuthentication": "Der Kunde muss angemeldet sein, um dieses Produkt zu bestellen",

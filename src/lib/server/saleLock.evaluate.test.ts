@@ -26,10 +26,6 @@ const SUBSCRIBERS = product('subscribers', {
 });
 const EMPLOYEES = product('employees', { whitelist: list({ allowEmployees: true }) });
 const CAPPED = product('capped', { maxQuantityPerUser: 2 });
-const CAPPED_WAIVED = product('capped-waived', {
-	maxQuantityPerUser: 2,
-	posOverridesMaxQuantityPerUser: true
-});
 
 const anonymous: UserIdentifier = { sessionId: 'anonymous-session' };
 const alice: UserIdentifier = { userId: new ObjectId(), email: 'alice@example.com' };
@@ -106,7 +102,6 @@ beforeEach(async () => {
 		SUBSCRIBERS,
 		EMPLOYEES,
 		CAPPED,
-		CAPPED_WAIVED,
 		TEST_SUBSCRIPTION_PRODUCT
 	]);
 });
@@ -220,12 +215,9 @@ describe('evaluateSaleLocks', () => {
 			}
 		);
 
-		it('steps aside at the till only where the product allows it', async () => {
+		it('steps aside at the till, where the seller rings up sales for every customer', async () => {
 			await ordered('capped', seller, 2, 'paid');
-			await ordered('capped-waived', seller, 2, 'paid');
-			const oneMore = adding({ capped: 1, 'capped-waived': 1 });
-			expect(await codesFor(CAPPED, seller, oneMore)).toEqual(['MAX_PER_USER']);
-			expect(await codesFor(CAPPED_WAIVED, seller, oneMore)).toEqual([]);
+			expect(await codesFor(CAPPED, seller, adding({ capped: 1 }))).toEqual([]);
 		});
 	});
 });
