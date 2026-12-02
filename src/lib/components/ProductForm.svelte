@@ -1615,7 +1615,6 @@
 							>{t('admin.productForm.saleLocks.maxPerPersonHint')}</span
 						>
 					</label>
-
 				{:else}
 					<p class="text-sm text-gray-600">
 						{t('admin.productForm.saleLocks.subscriptionMax', {

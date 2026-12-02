@@ -342,6 +342,9 @@ describe('order', () => {
 	describe('the note of an order discounted because of a subscription', () => {
 		const SUBSCRIPTION_B = { ...TEST_SUBSCRIPTION_PRODUCT, _id: 'test-subscription-b', alias: [] };
 		const SESSION = 'test-session-id';
+		// The customer types at checkout the address their subscription was taken with: a visitor who
+		// is not signed in keeps a subscriber's rights only under that address.
+		const SUBSCRIBER = { sessionId: SESSION, npub: 'test-npub' };
 
 		/** A member discount on the discounted product, for the subscriptions it names. */
 		async function memberDiscount(subscriptionIds: string[], acceptSubscriptionInCart = true) {
@@ -387,7 +390,7 @@ describe('order', () => {
 		});
 
 		it('names the subscription the customer already paid, with nothing about this order', async () => {
-			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, { sessionId: SESSION });
+			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, SUBSCRIBER);
 			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id]);
 
 			const { note } = await orderOf([TEST_DISCOUNTED_PRODUCT]);
@@ -410,7 +413,7 @@ describe('order', () => {
 		});
 
 		it('names a renewed subscription once, as paid', async () => {
-			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, { sessionId: SESSION });
+			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, SUBSCRIBER);
 			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id]);
 
 			const { note } = await orderOf([TEST_SUBSCRIPTION_PRODUCT, TEST_DISCOUNTED_PRODUCT]);
@@ -421,7 +424,7 @@ describe('order', () => {
 		});
 
 		it('names a paid subscription and a bought one together, the bought one marked', async () => {
-			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, { sessionId: SESSION });
+			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, SUBSCRIBER);
 			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id, SUBSCRIPTION_B._id]);
 
 			const { note } = await orderOf([SUBSCRIPTION_B, TEST_DISCOUNTED_PRODUCT]);
