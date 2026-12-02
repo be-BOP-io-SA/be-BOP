@@ -195,6 +195,35 @@ export async function saveSignedInConsent(params: {
 }
 
 /**
+ * Whether a customer ever signed in with this address. A session ends and a customer file may be
+ * cleaned up, so an order placed while signed in counts too: it keeps the address it was placed
+ * with. A customer signed in with Google, Facebook & co holds the address among their secondary
+ * ones, as long as the provider attested it.
+ */
+async function signedInBefore(address: ConsentAddress): Promise<boolean> {
+	const value = address.address;
+	const found = { projection: { _id: 1 } };
+	if (address.kind === 'npub') {
+		const matches = await Promise.all([
+			collections.personalInfo.findOne({ 'user.npub': value }, found),
+			collections.sessions.findOne({ npub: value }, found),
+			collections.orders.findOne({ 'user.npub': value }, found)
+		]);
+		return matches.some(Boolean);
+	}
+	const byUser = { $or: [{ 'user.email': value }, { 'user.secondaryEmails': value }] };
+	const matches = await Promise.all([
+		collections.personalInfo.findOne(byUser, found),
+		collections.sessions.findOne(
+			{ $or: [{ email: value }, { sso: { $elemMatch: { email: value, emailVerified: true } } }] },
+			found
+		),
+		collections.orders.findOne(byUser, found)
+	]);
+	return matches.some(Boolean);
+}
+
+/**
  * Saves the choice a visitor who is not signed in made at checkout, for the address they typed.
  * Recorded only for an address with no choice yet and no signed-in customer behind it.
  */
@@ -211,15 +240,7 @@ export async function saveFirstConsent(params: {
 	if (await findConsentRecord(address)) {
 		return;
 	}
-	// A customer signed in with Google, Facebook & co holds the address among their secondary ones:
-	// they count as signed in with it, as a customer who signed in with a link sent to it.
-	const signedInCustomer = await collections.personalInfo.findOne(
-		address.kind === 'email'
-			? { $or: [{ 'user.email': address.address }, { 'user.secondaryEmails': address.address }] }
-			: { 'user.npub': address.address },
-		{ projection: { _id: 1 } }
-	);
-	if (signedInCustomer) {
+	if (await signedInBefore(address)) {
 		return;
 	}
 	const now = new Date();

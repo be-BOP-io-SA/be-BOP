@@ -175,6 +175,7 @@ const indexes: Array<[Collection<any>, IndexSpecification, CreateIndexesOptions?
 	[collections.orders, { 'user.npub': 1 }],
 	[collections.orders, { 'user.email': 1 }],
 	[collections.orders, { 'user.ssoIds': 1 }],
+	[collections.orders, { 'user.secondaryEmails': 1 }],
 	/**
 	 * To check amount reserved for a product (with pending orders)
 	 */
@@ -220,6 +221,9 @@ const indexes: Array<[Collection<any>, IndexSpecification, CreateIndexesOptions?
 	[collections.users, { 'recovery.npub': 1 }, { sparse: true, unique: true }],
 	[collections.sessions, { expiresAt: 1 }, { expireAfterSeconds: 0 }],
 	[collections.sessions, { sessionId: 1 }, { unique: true }],
+	[collections.sessions, { email: 1 }],
+	[collections.sessions, { npub: 1 }],
+	[collections.sessions, { 'sso.email': 1 }],
 	[collections.discounts, { productIds: 1, beginsAt: 1 }],
 	[collections.discounts, { subscriptionIds: 1, beginsAt: 1 }],
 	[

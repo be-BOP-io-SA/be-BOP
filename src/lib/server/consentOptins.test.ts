@@ -76,6 +76,54 @@ describe('consent opt-ins', () => {
 
 			expect(await findConsentRecord(EMAIL)).toBeNull();
 		});
+
+		it('records nothing for an address a customer placed an order with while signed in', async () => {
+			await cleanDb();
+			await collections.orders.insertOne({
+				_id: 'order-signed-in',
+				user: { email: EMAIL.address }
+			} as never);
+
+			await saveFirstConsent({ address: EMAIL, displayedIds: DISPLAYED, acceptedIds: ['x'] });
+
+			expect(await findConsentRecord(EMAIL)).toBeNull();
+		});
+
+		it('records nothing for an address a session is signed in with through Google & co', async () => {
+			await cleanDb();
+			await collections.sessions.insertOne({
+				_id: new ObjectId(),
+				sessionId: 'session-signed-in',
+				sso: [
+					{
+						provider: 'google',
+						id: 'paul',
+						name: 'Paul',
+						email: EMAIL.address,
+						emailVerified: true
+					}
+				],
+				expiresAt: new Date(Date.now() + 3600_000),
+				createdAt: new Date(),
+				updatedAt: new Date()
+			});
+
+			await saveFirstConsent({ address: EMAIL, displayedIds: DISPLAYED, acceptedIds: ['x'] });
+
+			expect(await findConsentRecord(EMAIL)).toBeNull();
+		});
+
+		it('records nothing for an npub a customer placed an order with while signed in', async () => {
+			await cleanDb();
+			await collections.orders.insertOne({
+				_id: 'order-signed-in-npub',
+				user: { npub: NPUB.address }
+			} as never);
+
+			await saveFirstConsent({ address: NPUB, displayedIds: DISPLAYED, acceptedIds: ['x'] });
+
+			expect(await findConsentRecord(NPUB)).toBeNull();
+		});
 	});
 
 	describe('the choice sent by /checkout or /identity', () => {
