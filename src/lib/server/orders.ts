@@ -879,6 +879,18 @@ export async function createOrder(
 				.filter((sub) => bestDiscountSubIds.includes(sub.productId))
 				.map((sub) => sub.productId)
 		: [];
+	// A subscription bought in this very order that opened the discount, when the discount accepts
+	// one in the cart: the note names it, so the shop sees why a non-member got the member price.
+	const subIdsBoughtNow =
+		bestDiscountSubIds?.length && bestAutoDiscount?.discount.acceptSubscriptionInCart
+			? bestDiscountSubIds.filter(
+					(id) => !usedSubIds.includes(id) && items.some((item) => item.product._id === id)
+			  )
+			: [];
+	const discountSubscriptions = [
+		...usedSubIds,
+		...subIdsBoughtNow.map((id) => `${id} (bought in this order)`)
+	];
 
 	for (const item of items) {
 		// POS per-item manual discount has highest priority — preserve it via ??=
@@ -1743,8 +1755,8 @@ export async function createOrder(
 									.join(', ')}${
 									posDiscount?.motive
 										? ` (motive: ${posDiscount.motive})`
-										: usedSubIds.length
-										? ` because of subscription ${usedSubIds.join(', ')}`
+										: discountSubscriptions.length
+										? ` because of subscription ${discountSubscriptions.join(', ')}`
 										: ''
 								}`,
 								createdAt: new Date(),

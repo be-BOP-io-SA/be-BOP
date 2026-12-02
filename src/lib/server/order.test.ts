@@ -337,6 +337,125 @@ describe('order', () => {
 		expect(order?.paidEffectsAppliedAt).toBeInstanceOf(Date);
 	});
 
+	describe('the note of an order discounted because of a subscription', () => {
+		const SUBSCRIPTION_B = { ...TEST_SUBSCRIPTION_PRODUCT, _id: 'test-subscription-b', alias: [] };
+		const SESSION = 'test-session-id';
+
+		/** A member discount on the discounted product, for the subscriptions it names. */
+		async function memberDiscount(subscriptionIds: string[], acceptSubscriptionInCart = true) {
+			await collections.discounts.insertOne({
+				_id: crypto.randomUUID(),
+				name: 'members',
+				productIds: [TEST_DISCOUNTED_PRODUCT._id],
+				subscriptionIds,
+				...(acceptSubscriptionInCart && { acceptSubscriptionInCart }),
+				percentage: 50,
+				mode: 'percentage',
+				wholeCatalog: false,
+				beginsAt: new Date(Date.now() - 86_400_000),
+				endsAt: new Date(Date.now() + 86_400_000),
+				createdAt: new Date(),
+				updatedAt: new Date()
+			});
+		}
+
+		async function orderOf(products: Product[]) {
+			const orderId = await createOrder(
+				products.map((product) => ({ product, quantity: 1 })),
+				'point-of-sale',
+				{
+					locale: 'en',
+					user: { sessionId: SESSION },
+					notifications: { paymentStatus: { npub: 'test-npub' } },
+					userVatCountry: 'FR',
+					shippingAddress: null
+				}
+			);
+			const order = await collections.orders.findOne({ _id: orderId });
+			return {
+				order,
+				note: order?.notes?.find((note) => note.content.startsWith('Discount applied'))?.content
+			};
+		}
+
+		const discountedLine = `${TEST_DISCOUNTED_PRODUCT.name} (${TEST_DISCOUNTED_PRODUCT._id}): 50%`;
+
+		beforeEach(async () => {
+			await collections.products.insertOne(SUBSCRIPTION_B);
+		});
+
+		it('names the subscription the customer already paid, with nothing about this order', async () => {
+			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, { sessionId: SESSION });
+			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id]);
+
+			const { note } = await orderOf([TEST_DISCOUNTED_PRODUCT]);
+
+			expect(note).toBe(
+				`Discount applied: ${discountedLine} because of subscription ${TEST_SUBSCRIPTION_PRODUCT._id}`
+			);
+		});
+
+		it('names the subscription bought in the order, and sells that subscription at full price', async () => {
+			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id]);
+
+			const { order, note } = await orderOf([TEST_SUBSCRIPTION_PRODUCT, TEST_DISCOUNTED_PRODUCT]);
+
+			expect(note).toBe(
+				`Discount applied: ${discountedLine} because of subscription ` +
+					`${TEST_SUBSCRIPTION_PRODUCT._id} (bought in this order)`
+			);
+			expect(order?.items.map((item) => item.discountPercentage)).toEqual([null, 50]);
+		});
+
+		it('names a renewed subscription once, as paid', async () => {
+			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, { sessionId: SESSION });
+			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id]);
+
+			const { note } = await orderOf([TEST_SUBSCRIPTION_PRODUCT, TEST_DISCOUNTED_PRODUCT]);
+
+			expect(note).toBe(
+				`Discount applied: ${discountedLine} because of subscription ${TEST_SUBSCRIPTION_PRODUCT._id}`
+			);
+		});
+
+		it('names a paid subscription and a bought one together, the bought one marked', async () => {
+			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, { sessionId: SESSION });
+			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id, SUBSCRIPTION_B._id]);
+
+			const { note } = await orderOf([SUBSCRIPTION_B, TEST_DISCOUNTED_PRODUCT]);
+
+			expect(note).toBe(
+				`Discount applied: ${discountedLine} because of subscription ` +
+					`${TEST_SUBSCRIPTION_PRODUCT._id}, ${SUBSCRIPTION_B._id} (bought in this order)`
+			);
+		});
+
+		it('names two subscriptions bought in the order, each marked', async () => {
+			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id, SUBSCRIPTION_B._id]);
+
+			const { note } = await orderOf([
+				TEST_SUBSCRIPTION_PRODUCT,
+				SUBSCRIPTION_B,
+				TEST_DISCOUNTED_PRODUCT
+			]);
+
+			expect(note).toBe(
+				`Discount applied: ${discountedLine} because of subscription ` +
+					`${TEST_SUBSCRIPTION_PRODUCT._id} (bought in this order), ` +
+					`${SUBSCRIPTION_B._id} (bought in this order)`
+			);
+		});
+
+		it('gives no discount and no note when the discount does not accept a subscription in the cart', async () => {
+			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id], false);
+
+			const { order, note } = await orderOf([TEST_SUBSCRIPTION_PRODUCT, TEST_DISCOUNTED_PRODUCT]);
+
+			expect(note).toBeUndefined();
+			expect(order?.items.map((item) => item.discountPercentage)).toEqual([null, null]);
+		});
+	});
+
 	it('issues the paid-order effects once when the transition is reached twice', async () => {
 		const orderId = await createOrder(
 			[{ product: TEST_DIGITAL_PRODUCT, quantity: 1 }],
