@@ -52,6 +52,7 @@ describe('searchProducts and sale locks', () => {
 				bebopCountry: 'FR',
 				userCountry: 'FR',
 				vatSingleCountry: false,
+				vatExempted: false,
 				displayVatIncluded: false
 			}
 		);

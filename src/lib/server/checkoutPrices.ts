@@ -25,7 +25,7 @@ import { subscriptionRightsQuery, userIdentifier } from './user';
 export async function checkoutPrices(params: {
 	locals: App.Locals;
 	items: Array<{
-		product: Pick<Product, '_id' | 'price' | 'tagIds'>;
+		product: Pick<Product, '_id' | 'price' | 'tagIds' | 'type' | 'free' | 'payWhatYouWant'>;
 		quantity: number;
 		customPrice?: { amount: number };
 	}>;
