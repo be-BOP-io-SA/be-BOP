@@ -169,7 +169,7 @@ test('the role error names each allowed role once', async ({ page, context }) =>
 	expect(body.match(/ticket-checker/g)).toHaveLength(1);
 });
 
-test('a manager limited to user accounts is offered their own role and the point of sale', async ({
+test('a manager limited to the ARM creates and edits roles and users, whatever their role', async ({
 	page,
 	context
 }) => {
@@ -177,23 +177,56 @@ test('a manager limited to user accounts is offered their own role and the point
 	await page.goto('/admin/arm');
 
 	await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Create a role' })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Create a role' })).toBeVisible();
 	await expect(
 		page.locator(`form[action$="/arm/role/ticket-checker?/update"] button[title="Save"]`)
-	).toBeDisabled();
+	).toBeEnabled();
 	await expect(
 		page.locator(`form[action$="/arm/user/${staffId}?/update"] button[title="Save"]`)
-	).toBeDisabled();
+	).toBeEnabled();
 	const ownRow = page.locator(`form[action$="/arm/user/${armOnlyId}?/update"]`);
-	await expect(ownRow.locator('select[name="roleId"]')).toBeDisabled();
+	await expect(ownRow.locator('select[name="roleId"]')).toBeEnabled();
 
 	await page.getByRole('link', { name: 'Create a user' }).click();
 	await expect(page.getByRole('heading', { name: 'Create a user' })).toBeVisible();
-	// The point of sale role opens no admin page, and handing out its access is delegated.
-	expect((await offeredRoles(page.locator('select[name="roleId"]'))).sort()).toEqual([
-		ARM_ONLY_ROLE,
-		'point-of-sale'
-	]);
+	// Every role but the super admin one is offered, wider ones included.
+	expect(await offeredRoles(page.locator('select[name="roleId"]'))).toEqual(
+		expect.arrayContaining([ARM_ONLY_ROLE, MANAGER_ROLE, 'point-of-sale'])
+	);
+});
+
+test('a manager who is not the super admin saves the analytics script', async ({
+	page,
+	context
+}) => {
+	const snippet = '<!-- e2e analytics -->';
+	const stored = () =>
+		withDb((db) =>
+			db.collection('runtimeConfig').findOne({ _id: 'analyticsScriptSnippet' as never })
+		);
+	const before = await stored();
+
+	await signIn(context, managerId);
+	try {
+		const field = page.locator('textarea[name="analyticsScriptSnippet"]');
+		await expect(async () => {
+			await page.goto('/admin/config');
+			await field.fill(snippet, { timeout: 1000 });
+			await expect(field).toHaveValue(snippet, { timeout: 1000 });
+		}).toPass();
+		await page.getByRole('button', { name: 'Update' }).click();
+
+		await expect.poll(async () => (await stored())?.data).toBe(snippet);
+	} finally {
+		await withDb(async (db) => {
+			const config = db.collection('runtimeConfig');
+			if (before) {
+				await config.replaceOne({ _id: 'analyticsScriptSnippet' as never }, before);
+			} else {
+				await config.deleteOne({ _id: 'analyticsScriptSnippet' as never });
+			}
+		});
+	}
 });
 
 test('a manager with a forbidden subpage can open the page next to a role naming one page', async ({
