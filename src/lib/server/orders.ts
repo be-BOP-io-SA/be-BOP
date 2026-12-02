@@ -22,7 +22,7 @@ import {
 	startOfDay,
 	subSeconds
 } from 'date-fns';
-import { runtimeConfig } from './runtime-config';
+import { incrementCounter, runtimeConfig } from './runtime-config';
 import type { SubscriptionDuration } from '$lib/types/SubscriptionDuration';
 import {
 	buildPricingScheduleSnapshot,
@@ -120,17 +120,26 @@ export async function conflictingTapToPayOrder(orderId: string): Promise<string 
 }
 
 async function generateOrderNumber(session?: ClientSession): Promise<number> {
-	const res = await collections.runtimeConfig.findOneAndUpdate(
-		{ _id: 'orderNumber' },
-		{ $inc: { data: 1 as never } },
-		{ upsert: true, returnDocument: 'after', session }
+	return incrementCounter('orderNumber', { session });
+}
+
+/**
+ * Next invoice number from an atomic counter, so two settlements landing together never share one.
+ * The counter is first raised to the highest stored invoice (never lowered), so it cannot fall behind.
+ */
+async function generateInvoiceNumber(session?: ClientSession): Promise<number> {
+	const highestIssued = (await lastInvoiceNumber(session)) ?? 0;
+
+	await collections.runtimeConfig.updateOne(
+		{ _id: 'invoiceNumber' },
+		{
+			$max: { data: highestIssued as never },
+			$setOnInsert: { createdAt: new Date() }
+		},
+		{ upsert: true, session }
 	);
 
-	if (!res.value) {
-		throw new Error('Failed to increment order number');
-	}
-
-	return res.value.data as number;
+	return incrementCounter('invoiceNumber', { session });
 }
 
 export function isOrderFullyPaid(order: Order, opts?: { includePendingOrders?: boolean }): boolean {
@@ -168,8 +177,6 @@ export async function onOrderPayment(
 		firstPaidTransition?: boolean;
 	}
 ): Promise<Order> {
-	const invoiceNumber = ((await lastInvoiceNumber()) ?? 0) + 1;
-
 	if (!order.payments.includes(payment)) {
 		throw new Error('Sync broken between order and payment');
 	}
@@ -227,8 +234,20 @@ export async function onOrderPayment(
 	});
 
 	const fn = async (session: ClientSession) => {
+		// Taken inside the transaction that stores it: anything failing afterwards rolls the
+		// counter back instead of leaving a gap in the numbering. `maintainOrders` re-polls the
+		// same pending payment every two seconds, so a transient failure here would otherwise
+		// burn one number per poll.
+		const invoiceNumber = await generateInvoiceNumber(session);
+
+		// A payment confirmed twice — a double click, or a confirmation racing `maintainOrders` —
+		// must not take a second number: matching only a payment without an invoice makes the
+		// second run fail, which rolls its number back.
 		const ret = await collections.orders.findOneAndUpdate(
-			{ _id: order._id, 'payments._id': payment._id },
+			{
+				_id: order._id,
+				payments: { $elemMatch: { _id: payment._id, invoice: { $exists: false } } }
+			},
 			{
 				$set: {
 					'payments.$.invoice': {
@@ -279,7 +298,7 @@ export async function onOrderPayment(
 		);
 
 		if (!ret.value) {
-			throw new Error('Failed to update order');
+			throw error(400, 'Payment is not pending');
 		}
 
 		order = ret.value;
@@ -567,52 +586,62 @@ export async function anonymizeOrderData(orderId: string): Promise<boolean> {
 	return result.modifiedCount > 0;
 }
 
-export async function lastInvoiceNumber(): Promise<number | undefined> {
+/**
+ * Highest invoice number actually stored on an order.
+ *
+ * `generateInvoiceNumber` uses it as a floor, so that numbering never walks back over what the
+ * shop has already given out. Served by the index on `payments.invoice.number`: one key read,
+ * whatever the number of orders.
+ */
+export async function lastInvoiceNumber(session?: ClientSession): Promise<number | undefined> {
 	return (
 		await collections.orders
-			.aggregate<{ invoiceNumber: number }>([
-				{
-					$match: {
-						'payments.invoice.number': { $exists: true }
+			.aggregate<{ invoiceNumber: number }>(
+				[
+					{
+						$match: {
+							'payments.invoice.number': { $exists: true }
+						}
+					},
+					{
+						$sort: {
+							'payments.invoice.number': -1
+						}
+					},
+					{
+						$limit: 1
+					},
+					{
+						$project: {
+							'payments.invoice.number': 1
+						}
+					},
+					{
+						$unwind: {
+							path: '$payments'
+						}
+					},
+					{
+						$match: {
+							'payments.invoice.number': { $exists: true }
+						}
+					},
+					{
+						$sort: {
+							'payments.invoice.number': -1
+						}
+					},
+					{
+						$limit: 1
+					},
+					{
+						$project: {
+							invoiceNumber: '$payments.invoice.number'
+						}
 					}
-				},
-				{
-					$sort: {
-						'payments.invoice.number': -1
-					}
-				},
-				{
-					$limit: 1
-				},
-				{
-					$project: {
-						'payments.invoice.number': 1
-					}
-				},
-				{
-					$unwind: {
-						path: '$payments'
-					}
-				},
-				{
-					$match: {
-						'payments.invoice.number': { $exists: true }
-					}
-				},
-				{
-					$sort: {
-						'payments.invoice.number': -1
-					}
-				},
-				{
-					$limit: 1
-				},
-				{
-					$project: {
-						invoiceNumber: '$payments.invoice.number'
-					}
-				}
-			])
+				],
+				{ session }
+			)
 			.next()
 	)?.invoiceNumber;
 }
