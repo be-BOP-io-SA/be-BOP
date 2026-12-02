@@ -676,7 +676,7 @@ describe('order', () => {
 		it('cancels the other attempt, without notifying it, when the order is paid', async () => {
 			const { order, strandedId } = await orderWithStrandedAttempt('stranded-at-payment');
 
-			await onOrderPayment(order, order.payments[0], order.payments[0].price);
+			const returned = await onOrderPayment(order, order.payments[0], order.payments[0].price);
 
 			const stored = await collections.orders.findOne({ _id: order._id });
 			const stranded = stored?.payments.find((p) => p._id.equals(strandedId));
@@ -684,6 +684,8 @@ describe('order', () => {
 			expect(stranded?.status).toBe('canceled');
 			// Equal to the status, so the notification lock sends no "payment cancelled" e-mail.
 			expect(stranded?.lastStatusNotified).toBe('canceled');
+			// The copy handed back is the one the payment check goes on with: no attempt to poll.
+			expect(returned.payments.find((p) => p._id.equals(strandedId))?.status).toBe('canceled');
 		});
 
 		it('cancels at deploy, without notifying, the attempts left on past paid orders', async () => {

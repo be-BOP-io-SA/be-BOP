@@ -348,7 +348,9 @@ export async function onOrderPayment(
 			}
 		}
 
-		return ret.value;
+		// The order as it now stands, the attempts just cancelled included: a caller that goes on
+		// with it, as the payment check does, must not poll an attempt that is already closed.
+		return order;
 	};
 	const updated = params?.providedSession
 		? await fn(params.providedSession)
