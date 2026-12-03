@@ -9,11 +9,14 @@ const initialValue = browser
 
 const theme = writable<'light' | 'dark' | 'system'>(initialValue);
 
+let current = initialValue;
+
 theme.subscribe((value) => {
 	if (!browser) {
 		return;
 	}
 
+	current = value;
 	window.localStorage.setItem('theme', value);
 
 	if (value === 'light') {
@@ -28,5 +31,14 @@ theme.subscribe((value) => {
 		}
 	}
 });
+
+// The system theme follows the device as soon as its setting changes, without reloading the page.
+if (browser) {
+	window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (event) => {
+		if (current === 'system') {
+			document.querySelector('html')?.classList.toggle('dark', event.matches);
+		}
+	});
+}
 
 export default theme;

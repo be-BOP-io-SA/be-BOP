@@ -1,4 +1,6 @@
+import { ObjectId } from 'mongodb';
 import { z } from 'zod';
+import { POS_ACTIONS } from '$lib/types/PosAction';
 import { CURRENCIES } from '$lib/types/Currency';
 
 /**
@@ -144,3 +146,25 @@ export const posSalesRequestSchema = z.array(posSaleSchema).min(1).max(100);
 
 export type PosSale = z.infer<typeof posSaleSchema>;
 export type PosSaleItem = z.infer<typeof posSaleItemSchema>;
+
+const operatorIdSchema = z
+	.string()
+	.refine((id) => ObjectId.isValid(id), 'operatorId must be the id of an operator')
+	.describe('The operator, as listed by /pos/operators.');
+
+/**
+ * Whether an operator may take an action on a terminal: the operator is named, and proves it with
+ * their PIN or their badge.
+ */
+export const posAuthorizeRequestSchema = z.union([
+	z.object({
+		action: z.enum(POS_ACTIONS),
+		operatorId: operatorIdSchema,
+		badge: z.string().min(1).max(100).describe('The identifier read on the badge.')
+	}),
+	z.object({
+		action: z.enum(POS_ACTIONS),
+		operatorId: operatorIdSchema,
+		pin: z.string().max(8).describe('The PIN of the operator.')
+	})
+]);

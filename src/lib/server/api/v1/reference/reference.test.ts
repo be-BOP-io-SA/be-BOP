@@ -37,6 +37,9 @@ const ADDED: Array<RegExp | string> = [
 	/^paths\.\/api\/v1\/pos\/orders\.post\.requestBody\./,
 	/^paths\.\/api\/v1\/pos\/orders\.post\.responses\.200\.content\.application\/json\.schema\.properties\.results\.items\.(properties\.orderId\.|required\[\d\] = )/,
 	/^paths\.\/api\/v1\/pos\/products\.get\.responses\.200\.content\.application\/json\.schema\.properties\.products\.items\.properties\.variationLabels\.required\[[01]\] = /,
+	// The routes a paired be-BOP-pos terminal calls beside its sales: its pairing, its operators, the
+	// check of an operator's PIN or badge, and the Stripe Terminal connection token.
+	/^paths\.\/api\/v1\/pos\/(ping|operators|operators\/authorize|stripe\/connection-token)\./,
 	// An order the API wrote carries the reference it was given, which the document did not say; the
 	// paid date and the seller are always sent, the document had them optional.
 	/^paths\.\/api\/v1\/orders\/paid\.get\.responses\.200\.content\.application\/json\.schema\.properties\.orders\.items\.(properties\.externalOrderId\.(description|type) = .*|required\[\d+\] = "(paidAt|seller)")$/,

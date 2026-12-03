@@ -6,3 +6,4 @@ export * from './health';
 export * from './orders';
 export * from './ordersWrite';
 export * from './pos';
+export * from './posTerminal';
