@@ -226,10 +226,17 @@
 	$: quantityAlreadyInCart = data.cart.items
 		.filter((item) => item.product._id === data.product._id)
 		.reduce((total, item) => total + item.quantity, 0);
+	// The stock is the one this product draws on, maybe another product's: every cart line drawing
+	// on it counts against it, not only this product's lines.
+	const stockOf = (product: { _id: string; stockReference?: { productId: string } }) =>
+		product.stockReference?.productId || product._id;
+	$: quantityOfStockInCart = data.cart.items
+		.filter((item) => stockOf(item.product) === stockOf(data.product))
+		.reduce((total, item) => total + item.quantity, 0);
 
 	$: amountAvailable = Math.max(
 		Math.min(
-			(data.availableToVisitor ?? Infinity) - quantityAlreadyInCart,
+			(data.availableToVisitor ?? Infinity) - quantityOfStockInCart,
 			(data.product.maxQuantityPerOrder || DEFAULT_MAX_QUANTITY_PER_ORDER) - quantityAlreadyInCart,
 			// What this person may still take. Offering more than this made the picker propose a
 			// quantity the cart was bound to refuse.
