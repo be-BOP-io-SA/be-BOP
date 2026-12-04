@@ -71,6 +71,7 @@
 				type="number"
 				min="1"
 				max="100"
+				step="any"
 				name="percentage"
 				placeholder={t('admin.discount.discountPercentagePlaceholder')}
 				required
