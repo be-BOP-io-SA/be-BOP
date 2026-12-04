@@ -12,6 +12,7 @@
 	import { PUBLIC_VERSION } from '$env/static/public';
 	import CookieConsentBanner from '$lib/components/CookieConsentBanner.svelte';
 	import { cookieConsentVisible } from '$lib/stores/cookieConsentVisible';
+	import { themeStylesheetUrl } from '$lib/utils/themeStylesheetUrl';
 
 	export let data;
 
@@ -40,7 +41,7 @@
 	<title>{data.websiteTitle}</title>
 	<meta name="viewport" content={data.viewportWidth} />
 	<meta name="description" content={$page.data.websiteShortDescription} />
-	<link rel="stylesheet" href="/style/variables.css?v={data.themeChangeNumber}" />
+	<link rel="stylesheet" href={themeStylesheetUrl(data.themeChangeNumber)} />
 	{#if data.faviconPictureId}
 		<link rel="icon" href="/favicon/{data.faviconPictureId}" />
 	{:else}
