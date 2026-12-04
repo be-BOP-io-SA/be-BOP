@@ -8,6 +8,7 @@ import { collections } from './database';
 import { employeeFromLocals, logAccountingEvent } from './accounting-log';
 import type { ClientSession, ObjectId } from 'mongodb';
 import { userQuery } from './user';
+import { runtimeConfig } from './runtime-config';
 
 const ALL_DISCOUNT_CHANNELS: readonly DiscountChannel[] = [
 	'web',
@@ -252,35 +253,102 @@ function computeDiscountSavings(
 	return { discount, discountByProduct, discountedUnitsByProduct, totalSaved };
 }
 
+interface SelectedDiscounts {
+	/** The discount saving the most */
+	discount: Discount;
+	/** Every discount reaching at least one product: several when a cumulative combination wins */
+	discounts: Discount[];
+	discountByProduct: Map<string, number>;
+	/** Which discount gives each product its percentage */
+	discountIdByProduct: Map<string, string>;
+	/** Units sold at the discount's price, on products whose discount is capped per account */
+	discountedUnitsByProduct: Map<string, number>;
+}
+
 /**
- * Among all applicable discounts, pick the one with highest total savings across
- * the entire order. Returns null if no discount applies. (one discount per order, no stacking)
+ * Among all applicable discounts, pick the one with highest total savings across the entire
+ * order, or a combination of cumulative discounts if it saves more. Returns null if no discount
+ * applies.
+ *
+ * Discounts of a same combination apply together, each on its own products. On a product two of
+ * them reach, they do not add up: the biggest one is kept, -30% and not -50% for -20% and -30%.
  */
 export function selectBestDiscount(
 	discounts: Discount[],
 	items: SelectBestItem[],
-	context: DiscountContext
-): Omit<DiscountSavings, 'totalSaved'> | null {
-	const best = discounts
+	context: DiscountContext,
+	cumulativeCombinations: string[][] = runtimeConfig.cumulativeDiscountCombinations
+): SelectedDiscounts | null {
+	const applicable = discounts
 		.filter(
 			(d): d is PercentageDiscount =>
 				d.mode === 'percentage' && evaluateDiscountConditions(d, context)
 		)
 		.map((d) => computeDiscountSavings(d, items, context.discountUnitsTaken))
-		.filter((result) => result.totalSaved > 0)
-		.reduce<DiscountSavings | null>(
-			(currentBest, result) =>
-				!currentBest || result.totalSaved > currentBest.totalSaved ? result : currentBest,
-			null
-		);
+		.filter((result) => result.totalSaved > 0);
 
-	return best
-		? {
-				discount: best.discount,
-				discountByProduct: best.discountByProduct,
-				discountedUnitsByProduct: best.discountedUnitsByProduct
-		  }
-		: null;
+	const savedBy = (discountByProduct: Map<string, number>) =>
+		items.reduce((sum, item) => {
+			const basePrice = (item.customPrice?.amount ?? item.product.price.amount) * item.quantity;
+			return sum + basePrice * ((discountByProduct.get(item.product._id) ?? 0) / 100);
+		}, 0);
+
+	const candidates = [
+		...applicable.map((result) => ({ members: [result], totalSaved: result.totalSaved })),
+		...cumulativeCombinations
+			.map((combination) =>
+				applicable.filter((result) => combination.includes(result.discount._id))
+			)
+			.filter((members) => members.length > 1)
+			.map((members) => ({
+				members,
+				totalSaved: savedBy(biggestPerProduct(members).discountByProduct)
+			}))
+	];
+	const best = candidates.reduce<(typeof candidates)[number] | null>(
+		(currentBest, candidate) =>
+			!currentBest || candidate.totalSaved > currentBest.totalSaved ? candidate : currentBest,
+		null
+	);
+	if (!best) {
+		return null;
+	}
+
+	const { discountByProduct, discountIdByProduct, discountedUnitsByProduct } = biggestPerProduct(
+		best.members
+	);
+	const members = best.members
+		.filter((result) => [...discountIdByProduct.values()].includes(result.discount._id))
+		.sort((a, b) => b.totalSaved - a.totalSaved);
+	return {
+		discount: members[0].discount,
+		discounts: members.map((result) => result.discount),
+		discountByProduct,
+		discountIdByProduct,
+		discountedUnitsByProduct
+	};
+}
+
+/** On each product, the biggest percentage among the given discounts, and which one it is */
+function biggestPerProduct(results: DiscountSavings[]) {
+	const discountByProduct = new Map<string, number>();
+	const discountIdByProduct = new Map<string, string>();
+	const discountedUnitsByProduct = new Map<string, number>();
+	for (const result of results) {
+		for (const [productId, percentage] of result.discountByProduct) {
+			if (percentage > (discountByProduct.get(productId) ?? 0)) {
+				discountByProduct.set(productId, percentage);
+				discountIdByProduct.set(productId, result.discount._id);
+				const units = result.discountedUnitsByProduct.get(productId);
+				if (units) {
+					discountedUnitsByProduct.set(productId, units);
+				} else {
+					discountedUnitsByProduct.delete(productId);
+				}
+			}
+		}
+	}
+	return { discountByProduct, discountIdByProduct, discountedUnitsByProduct };
 }
 
 /**
@@ -335,20 +403,18 @@ export async function discountUnitsTakenBy(
  * first, so the order records exactly what the cap will count next time.
  */
 export function cappedDiscountPerLine(
-	best: Pick<DiscountSavings, 'discount' | 'discountedUnitsByProduct'> | null,
+	best: Pick<SelectedDiscounts, 'discountIdByProduct' | 'discountedUnitsByProduct'> | null,
 	lines: Array<{ productId: string; quantity: number }>
 ): Array<{ _id: string; quantity: number } | undefined> {
-	if (!best?.discount.maxQuantityPerAccount) {
-		return lines.map(() => undefined);
-	}
-	const left = new Map(best.discountedUnitsByProduct);
+	const left = new Map<string, number>(best?.discountedUnitsByProduct);
 	return lines.map((line) => {
 		const units = Math.min(line.quantity, left.get(line.productId) ?? 0);
-		if (!units) {
+		const discountId = best?.discountIdByProduct.get(line.productId);
+		if (!units || !discountId) {
 			return undefined;
 		}
 		left.set(line.productId, (left.get(line.productId) ?? 0) - units);
-		return { _id: best.discount._id, quantity: units };
+		return { _id: discountId, quantity: units };
 	});
 }
 

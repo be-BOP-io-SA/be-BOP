@@ -716,7 +716,11 @@
 			"requiredTag": "Produkte mit diesem Tag (optional)",
 			"restrictQuantityPerAccount": "Rabatt auf eine Höchstmenge pro Produkt und Konto beschränken",
 			"maxQuantityPerAccount": "Höchstmenge jedes Produkts pro Konto",
-			"maxQuantityPerAccountHint": "Darüber hinausgehende Einheiten werden zum vollen Preis berechnet, in dieser Bestellung wie in den folgenden des Kontos. Ein nicht angemeldeter Besucher erhält diesen Rabatt nicht. An der Kasse zählt die laufende Bestellung."
+			"maxQuantityPerAccountHint": "Darüber hinausgehende Einheiten werden zum vollen Preis berechnet, in dieser Bestellung wie in den folgenden des Kontos. Ein nicht angemeldeter Besucher erhält diesen Rabatt nicht. An der Kasse zählt die laufende Bestellung.",
+			"cumulativeTitle": "Kumulierbare Rabatte",
+			"cumulativeHint": "Rabatte derselben Kombination gelten zusammen statt nur des größten, jeder auf seine eigenen Produkte. Bei einem Produkt, das zwei davon betreffen, gilt der größte: -20 % und -30 % ergeben -30 %, nicht -50 %.",
+			"addCumulativeCombination": "Kombination hinzufügen",
+			"saveCumulative": "Kombinationen speichern"
 		},
 		"identity": {
 			"sellerIdentity": "Verkäuferidentität",

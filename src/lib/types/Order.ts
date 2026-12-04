@@ -400,6 +400,11 @@ export interface Order extends Timestamps {
 	 * the order — the payment method above all — can re-check the conditions it was granted under.
 	 */
 	appliedAutoDiscountId?: string;
+	/**
+	 * Every automatic discount baked into the item prices, when a combination of cumulative
+	 * discounts applied several. `appliedAutoDiscountId` is then the one saving the most.
+	 */
+	appliedAutoDiscountIds?: string[];
 
 	clientIp?: string;
 	notes?: Note[];

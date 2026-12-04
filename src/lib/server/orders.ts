@@ -899,20 +899,19 @@ export async function createOrder(
 		)
 	});
 
-	const bestDiscountSubIds = bestAutoDiscount?.discount.subscriptionIds;
-	const usedSubIds = bestDiscountSubIds?.length
-		? paidSubs
-				.filter((sub) => bestDiscountSubIds.includes(sub.productId))
-				.map((sub) => sub.productId)
-		: [];
+	const appliedDiscounts = bestAutoDiscount?.discounts ?? [];
+	const bestDiscountSubIds = [...new Set(appliedDiscounts.flatMap((d) => d.subscriptionIds ?? []))];
+	const usedSubIds = paidSubs
+		.filter((sub) => bestDiscountSubIds.includes(sub.productId))
+		.map((sub) => sub.productId);
 	// A subscription bought in this very order that opened the discount, when the discount accepts
 	// one in the cart: the note names it, so the shop sees why a non-member got the member price.
-	const subIdsBoughtNow =
-		bestDiscountSubIds?.length && bestAutoDiscount?.discount.acceptSubscriptionInCart
-			? bestDiscountSubIds.filter(
-					(id) => !usedSubIds.includes(id) && items.some((item) => item.product._id === id)
-			  )
-			: [];
+	const subIdsAcceptedInCart = appliedDiscounts
+		.filter((d) => d.acceptSubscriptionInCart)
+		.flatMap((d) => d.subscriptionIds ?? []);
+	const subIdsBoughtNow = [...new Set(subIdsAcceptedInCart)].filter(
+		(id) => !usedSubIds.includes(id) && items.some((item) => item.product._id === id)
+	);
 	const discountSubscriptions = [
 		...usedSubIds,
 		...subIdsBoughtNow.map((id) => `${id} (bought in this order)`)
@@ -1616,6 +1615,9 @@ export async function createOrder(
 					}
 				}),
 			...(bestAutoDiscount && { appliedAutoDiscountId: bestAutoDiscount.discount._id }),
+			...(appliedDiscounts.length > 1 && {
+				appliedAutoDiscountIds: appliedDiscounts.map((d) => d._id)
+			}),
 			...(params.clientIp && { clientIp: params.clientIp }),
 			currencySnapshot: {
 				main: {

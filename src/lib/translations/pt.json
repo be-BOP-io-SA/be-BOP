@@ -716,7 +716,11 @@
 			"requiredTag": "Produtos com esta etiqueta (opcional)",
 			"restrictQuantityPerAccount": "Limitar o desconto a uma quantidade máxima de produto por conta",
 			"maxQuantityPerAccount": "Quantidade máxima de cada produto por conta",
-			"maxQuantityPerAccountHint": "As unidades acima são cobradas a preço cheio, nesta encomenda como nas seguintes da conta. Um visitante sem sessão iniciada não recebe este desconto. Na caixa, conta a encomenda em curso."
+			"maxQuantityPerAccountHint": "As unidades acima são cobradas a preço cheio, nesta encomenda como nas seguintes da conta. Um visitante sem sessão iniciada não recebe este desconto. Na caixa, conta a encomenda em curso.",
+			"cumulativeTitle": "Descontos cumulativos",
+			"cumulativeHint": "Os descontos de uma mesma combinação aplicam-se juntos em vez de apenas o maior, cada um nos seus produtos. Num produto abrangido por dois deles, mantém-se o maior: -20 % e -30 % dão -30 %, não -50 %.",
+			"addCumulativeCombination": "Adicionar combinação",
+			"saveCumulative": "Guardar combinações"
 		},
 		"identity": {
 			"sellerIdentity": "Identidade do vendedor",

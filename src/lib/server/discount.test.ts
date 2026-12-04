@@ -293,3 +293,84 @@ describe('discountTargetsProduct — free, pay-what-you-want and subscription pr
 		expect(best?.discountByProduct.get('membership') ?? 0).toBe(0);
 	});
 });
+
+describe('selectBestDiscount — cumulative discounts (#2909)', () => {
+	const product = (id: string, amount: number) => ({
+		product: {
+			_id: id,
+			price: { amount, currency: 'EUR' as const },
+			type: 'resource' as const,
+			free: false,
+			payWhatYouWant: false
+		},
+		quantity: 1
+	});
+	const mug = product('mug', 20);
+	const tshirt = product('tshirt', 30);
+	const onMug = discount({
+		_id: 'on-mug',
+		wholeCatalog: false,
+		productIds: ['mug'],
+		percentage: 20
+	});
+	const onTshirt = discount({
+		_id: 'on-tshirt',
+		wholeCatalog: false,
+		productIds: ['tshirt'],
+		percentage: 30
+	});
+
+	it('applies only the biggest discount when they are not combined', () => {
+		const best = selectBestDiscount([onMug, onTshirt], [mug, tshirt], context(), []);
+		expect(best?.discount._id).toBe('on-tshirt');
+		expect(best?.discountByProduct.get('mug') ?? 0).toBe(0);
+		expect(best?.discountByProduct.get('tshirt')).toBe(30);
+	});
+
+	it('applies the discounts of a combination together, each on its own product', () => {
+		const best = selectBestDiscount(
+			[onMug, onTshirt],
+			[mug, tshirt],
+			context(),
+			[['on-mug', 'on-tshirt']]
+		);
+		expect(best?.discountByProduct.get('mug')).toBe(20);
+		expect(best?.discountByProduct.get('tshirt')).toBe(30);
+		expect(best?.discount._id).toBe('on-tshirt');
+		expect(best?.discounts.map((d) => d._id)).toEqual(['on-tshirt', 'on-mug']);
+	});
+
+	it('keeps the biggest discount on a product two of them reach, without adding them up', () => {
+		const twentyOnBoth = discount({
+			_id: 'twenty',
+			wholeCatalog: false,
+			productIds: ['mug', 'tshirt'],
+			percentage: 20
+		});
+		const thirtyOnTshirt = discount({
+			_id: 'thirty',
+			wholeCatalog: false,
+			productIds: ['tshirt'],
+			percentage: 30
+		});
+		const best = selectBestDiscount(
+			[twentyOnBoth, thirtyOnTshirt],
+			[mug, tshirt],
+			context(),
+			[['twenty', 'thirty']]
+		);
+		expect(best?.discountByProduct.get('tshirt')).toBe(30);
+		expect(best?.discountByProduct.get('mug')).toBe(20);
+	});
+
+	it('leaves out a discount of the combination that does not apply', () => {
+		const best = selectBestDiscount(
+			[onMug, discount({ ...onTshirt, promoCode: 'SECRET' })],
+			[mug, tshirt],
+			context(),
+			[['on-mug', 'on-tshirt']]
+		);
+		expect(best?.discounts.map((d) => d._id)).toEqual(['on-mug']);
+		expect(best?.discountByProduct.get('tshirt') ?? 0).toBe(0);
+	});
+});

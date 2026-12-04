@@ -716,7 +716,11 @@
 			"requiredTag": "Produits avec cette étiquette (facultatif)",
 			"restrictQuantityPerAccount": "Limiter la remise à une quantité maximale de produit par compte",
 			"maxQuantityPerAccount": "Quantité maximale de chaque produit par compte",
-			"maxQuantityPerAccountHint": "Les unités au-delà sont facturées au plein tarif, dans cette commande comme dans les suivantes du compte. Un visiteur non connecté n'a pas cette remise. En caisse, elle compte la commande en cours."
+			"maxQuantityPerAccountHint": "Les unités au-delà sont facturées au plein tarif, dans cette commande comme dans les suivantes du compte. Un visiteur non connecté n'a pas cette remise. En caisse, elle compte la commande en cours.",
+			"cumulativeTitle": "Remises cumulables",
+			"cumulativeHint": "Les remises d'une même combinaison s'appliquent ensemble au lieu de la seule plus grosse, chacune sur ses produits. Sur un produit que deux d'entre elles touchent, la plus grosse est gardée : -20 % et -30 % donnent -30 %, pas -50 %.",
+			"addCumulativeCombination": "Ajouter une combinaison",
+			"saveCumulative": "Enregistrer les combinaisons"
 		},
 		"identity": {
 			"sellerIdentity": "Identité du vendeur",

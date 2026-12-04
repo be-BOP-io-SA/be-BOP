@@ -716,7 +716,11 @@
 			"requiredTag": "Producten met deze tag (optioneel)",
 			"restrictQuantityPerAccount": "Korting beperken tot een maximale hoeveelheid product per account",
 			"maxQuantityPerAccount": "Maximale hoeveelheid van elk product per account",
-			"maxQuantityPerAccountHint": "Eenheden daarboven worden tegen de volle prijs berekend, in deze bestelling en in de volgende van het account. Een bezoeker die niet is ingelogd krijgt deze korting niet. Aan de kassa telt de lopende bestelling."
+			"maxQuantityPerAccountHint": "Eenheden daarboven worden tegen de volle prijs berekend, in deze bestelling en in de volgende van het account. Een bezoeker die niet is ingelogd krijgt deze korting niet. Aan de kassa telt de lopende bestelling.",
+			"cumulativeTitle": "Cumuleerbare kortingen",
+			"cumulativeHint": "Kortingen uit dezelfde combinatie gelden samen in plaats van alleen de grootste, elk op de eigen producten. Op een product dat twee ervan raken, blijft de grootste: -20% en -30% geven -30%, niet -50%.",
+			"addCumulativeCombination": "Combinatie toevoegen",
+			"saveCumulative": "Combinaties opslaan"
 		},
 		"identity": {
 			"sellerIdentity": "Identiteit van de verkoper",

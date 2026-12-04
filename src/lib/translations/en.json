@@ -716,7 +716,11 @@
 			"requiredTag": "Products with this tag (optional)",
 			"restrictQuantityPerAccount": "Restrict discount to a maximum qty of product per account",
 			"maxQuantityPerAccount": "Maximum quantity of each product per account",
-			"maxQuantityPerAccountHint": "Units beyond it are charged at full price, in this order as in the account's next ones. A visitor who is not signed in does not get this discount. At a till, it counts the order being rung up."
+			"maxQuantityPerAccountHint": "Units beyond it are charged at full price, in this order as in the account's next ones. A visitor who is not signed in does not get this discount. At a till, it counts the order being rung up.",
+			"cumulativeTitle": "Cumulative discounts",
+			"cumulativeHint": "Discounts of a same combination apply together instead of only the biggest one, each on its own products. On a product two of them reach, the biggest one is kept: -20% and -30% make -30%, not -50%.",
+			"addCumulativeCombination": "Add combination",
+			"saveCumulative": "Save combinations"
 		},
 		"identity": {
 			"sellerIdentity": "Seller identity",
