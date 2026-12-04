@@ -295,8 +295,10 @@ describe('order', () => {
 	});
 
 	it('should allow free method payment when only item is fully discounted due to an active subscription', async () => {
+		// A subscription is bought with a contact address, the one the order below types again.
 		await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, {
-			sessionId: 'test-session-id'
+			sessionId: 'test-session-id',
+			npub: 'test-npub'
 		});
 		await createDiscount({
 			discountedProductId: TEST_DISCOUNTED_PRODUCT._id,
@@ -340,6 +342,9 @@ describe('order', () => {
 	describe('the note of an order discounted because of a subscription', () => {
 		const SUBSCRIPTION_B = { ...TEST_SUBSCRIPTION_PRODUCT, _id: 'test-subscription-b', alias: [] };
 		const SESSION = 'test-session-id';
+		// The customer types at checkout the address their subscription was taken with: a visitor who
+		// is not signed in keeps a subscriber's rights only under that address.
+		const SUBSCRIBER = { sessionId: SESSION, npub: 'test-npub' };
 
 		/** A member discount on the discounted product, for the subscriptions it names. */
 		async function memberDiscount(subscriptionIds: string[], acceptSubscriptionInCart = true) {
@@ -385,7 +390,7 @@ describe('order', () => {
 		});
 
 		it('names the subscription the customer already paid, with nothing about this order', async () => {
-			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, { sessionId: SESSION });
+			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, SUBSCRIBER);
 			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id]);
 
 			const { note } = await orderOf([TEST_DISCOUNTED_PRODUCT]);
@@ -408,7 +413,7 @@ describe('order', () => {
 		});
 
 		it('names a renewed subscription once, as paid', async () => {
-			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, { sessionId: SESSION });
+			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, SUBSCRIBER);
 			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id]);
 
 			const { note } = await orderOf([TEST_SUBSCRIPTION_PRODUCT, TEST_DISCOUNTED_PRODUCT]);
@@ -419,7 +424,7 @@ describe('order', () => {
 		});
 
 		it('names a paid subscription and a bought one together, the bought one marked', async () => {
-			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, { sessionId: SESSION });
+			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, SUBSCRIBER);
 			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id, SUBSCRIPTION_B._id]);
 
 			const { note } = await orderOf([SUBSCRIPTION_B, TEST_DISCOUNTED_PRODUCT]);
@@ -453,6 +458,54 @@ describe('order', () => {
 
 			expect(note).toBeUndefined();
 			expect(order?.items.map((item) => item.discountPercentage)).toEqual([null, null]);
+		});
+	});
+
+	describe('a discount reserved to contact addresses, for a visitor who is not signed in', () => {
+		const LISTED_ADDRESS = 'listed@example.com';
+		const orderTypingAddress = async (address: string, typedAddressMayMatchLists?: boolean) => {
+			const orderId = await createOrder(
+				[{ product: TEST_DISCOUNTED_PRODUCT, quantity: 1 }],
+				'point-of-sale',
+				{
+					locale: 'en',
+					user: { sessionId: 'visitor-session' },
+					notifications: { paymentStatus: { email: address } },
+					userVatCountry: 'FR',
+					shippingAddress: null,
+					...(typedAddressMayMatchLists !== undefined && { typedAddressMayMatchLists })
+				}
+			);
+			return collections.orders.findOne({ _id: orderId });
+		};
+
+		beforeEach(async () => {
+			await collections.discounts.insertOne({
+				_id: crypto.randomUUID(),
+				name: 'listed customers',
+				productIds: [TEST_DISCOUNTED_PRODUCT._id],
+				contactAddresses: [LISTED_ADDRESS],
+				percentage: 20,
+				mode: 'percentage',
+				wholeCatalog: false,
+				beginsAt: new Date(Date.now() - 86_400_000),
+				endsAt: new Date(Date.now() + 86_400_000),
+				createdAt: new Date(),
+				updatedAt: new Date()
+			});
+		});
+
+		it('gives the discount to a listed address typed at checkout', async () => {
+			const order = await orderTypingAddress(LISTED_ADDRESS);
+
+			expect(order?.items[0].discountPercentage).toBe(20);
+		});
+
+		it('keeps the address for the order but gives no discount once too many addresses were tried', async () => {
+			const order = await orderTypingAddress(LISTED_ADDRESS, false);
+
+			expect(order?.items[0].discountPercentage).toBeNull();
+			expect(order?.notifications.paymentStatus).toMatchObject({ email: LISTED_ADDRESS });
 		});
 	});
 
