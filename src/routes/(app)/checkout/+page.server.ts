@@ -22,6 +22,7 @@ import { userIdentifier, userQuery } from '$lib/server/user.js';
 import { CUSTOMER_ROLE_ID } from '$lib/types/User.js';
 import {
 	collectUserAddresses,
+	discountUnitsTakenBy,
 	getActivePercentageDiscounts,
 	isAuthenticated,
 	selectBestDiscount,
@@ -137,7 +138,12 @@ export async function load({ parent, locals }) {
 			quantity: i.quantity,
 			tagIds: i.product.tagIds
 		})),
-		isLoggedIn: isAuthenticated(user)
+		isLoggedIn: isAuthenticated(user),
+		discountUnitsTaken: await discountUnitsTakenBy(
+			user,
+			activeDiscounts,
+			webChannelForUser(locals.user?.hasPosOptions)
+		)
 	};
 	// Countries that can influence discount eligibility, split by condition axis.
 	// Any other country produces the same result (condition fails), so we only vary these.

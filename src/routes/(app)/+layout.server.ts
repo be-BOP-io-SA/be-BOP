@@ -25,6 +25,7 @@ import { UNDERLYING_CURRENCY } from '$lib/types/Currency';
 import { isAlpha2CountryCode } from '$lib/types/Country';
 import {
 	collectUserAddresses,
+	discountUnitsTakenBy,
 	getActivePercentageDiscounts,
 	isAuthenticated,
 	selectBestDiscount,
@@ -226,7 +227,12 @@ export async function load(params) {
 						quantity: item.quantity,
 						tagIds: productById.get(item.productId)?.tagIds
 					})),
-					isLoggedIn: isAuthenticated(user)
+					isLoggedIn: isAuthenticated(user),
+					discountUnitsTaken: await discountUnitsTakenBy(
+						user,
+						activeDiscounts,
+						webChannelForUser(params.locals.user?.hasPosOptions)
+					)
 				}
 		  )
 		: null;

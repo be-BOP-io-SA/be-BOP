@@ -43,6 +43,13 @@ export type Discount = Timestamps & {
 	showBadge?: boolean;
 	/** Show "X% off for Y hours" expiration reminder on product page */
 	showExpirationBanner?: boolean;
+	/**
+	 * Units of each product a customer account gets at the discounted price, over all its orders.
+	 * Percentage mode only. An account is everything it signs in with (e-mail and secondary
+	 * e-mails, npub, SSO, session): a visitor who is not signed in does not get a capped discount.
+	 * At a till, the account is the seller's: the cap counts the order being rung up alone.
+	 */
+	maxQuantityPerAccount?: number;
 	/** If empty, works on all products */
 	productIds: Product['_id'][];
 	wholeCatalog: boolean;
