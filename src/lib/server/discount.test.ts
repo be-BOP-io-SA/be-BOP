@@ -328,12 +328,9 @@ describe('selectBestDiscount — cumulative discounts (#2909)', () => {
 	});
 
 	it('applies the discounts of a combination together, each on its own product', () => {
-		const best = selectBestDiscount(
-			[onMug, onTshirt],
-			[mug, tshirt],
-			context(),
-			[['on-mug', 'on-tshirt']]
-		);
+		const best = selectBestDiscount([onMug, onTshirt], [mug, tshirt], context(), [
+			['on-mug', 'on-tshirt']
+		]);
 		expect(best?.discountByProduct.get('mug')).toBe(20);
 		expect(best?.discountByProduct.get('tshirt')).toBe(30);
 		expect(best?.discount._id).toBe('on-tshirt');
@@ -353,12 +350,9 @@ describe('selectBestDiscount — cumulative discounts (#2909)', () => {
 			productIds: ['tshirt'],
 			percentage: 30
 		});
-		const best = selectBestDiscount(
-			[twentyOnBoth, thirtyOnTshirt],
-			[mug, tshirt],
-			context(),
-			[['twenty', 'thirty']]
-		);
+		const best = selectBestDiscount([twentyOnBoth, thirtyOnTshirt], [mug, tshirt], context(), [
+			['twenty', 'thirty']
+		]);
 		expect(best?.discountByProduct.get('tshirt')).toBe(30);
 		expect(best?.discountByProduct.get('mug')).toBe(20);
 	});

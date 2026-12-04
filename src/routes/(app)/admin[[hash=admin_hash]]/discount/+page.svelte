@@ -44,7 +44,9 @@
 	method="post"
 	action="?/saveCumulativeCombinations"
 	class="flex flex-col gap-4 mt-2"
-	use:enhance={() => async ({ update }) => update({ reset: false })}
+	use:enhance={() =>
+		async ({ update }) =>
+			update({ reset: false })}
 >
 	{#each combinationRows as row, i (row.id)}
 		<div class="flex gap-2 items-center">
