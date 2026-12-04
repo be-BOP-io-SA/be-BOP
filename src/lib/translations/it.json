@@ -712,7 +712,11 @@
 			"combinationProduct": "Prodotto della combinazione {number}",
 			"addProductToCombination": "Aggiungi prodotto alla combinazione",
 			"addCombination": "Aggiungi combinazione",
-			"requiredTag": "Prodotti con questo tag (facoltativo)"
+			"requiredTag": "Prodotti con questo tag (facoltativo)",
+			"cumulativeTitle": "Sconti cumulabili",
+			"cumulativeHint": "Gli sconti di una stessa combinazione si applicano insieme invece del solo più grande, ciascuno sui propri prodotti. Su un prodotto toccato da due di essi, si tiene il più grande: -20 % e -30 % danno -30 %, non -50 %.",
+			"addCumulativeCombination": "Aggiungi combinazione",
+			"saveCumulative": "Salva combinazioni"
 		},
 		"identity": {
 			"sellerIdentity": "Identità del venditore",

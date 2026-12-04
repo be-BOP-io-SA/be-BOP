@@ -712,7 +712,11 @@
 			"combinationProduct": "Combination {number} Product",
 			"addProductToCombination": "Add product to combination",
 			"addCombination": "Add combination",
-			"requiredTag": "Products with this tag (optional)"
+			"requiredTag": "Products with this tag (optional)",
+			"cumulativeTitle": "Cumulative discounts",
+			"cumulativeHint": "Discounts of a same combination apply together instead of only the biggest one, each on its own products. On a product two of them reach, the biggest one is kept: -20% and -30% make -30%, not -50%.",
+			"addCumulativeCombination": "Add combination",
+			"saveCumulative": "Save combinations"
 		},
 		"identity": {
 			"sellerIdentity": "Seller identity",

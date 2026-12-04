@@ -712,7 +712,11 @@
 			"combinationProduct": "Produit de la combinaison {number}",
 			"addProductToCombination": "Ajouter un produit à la combinaison",
 			"addCombination": "Ajouter une combinaison",
-			"requiredTag": "Produits avec cette étiquette (facultatif)"
+			"requiredTag": "Produits avec cette étiquette (facultatif)",
+			"cumulativeTitle": "Remises cumulables",
+			"cumulativeHint": "Les remises d'une même combinaison s'appliquent ensemble au lieu de la seule plus grosse, chacune sur ses produits. Sur un produit que deux d'entre elles touchent, la plus grosse est gardée : -20 % et -30 % donnent -30 %, pas -50 %.",
+			"addCumulativeCombination": "Ajouter une combinaison",
+			"saveCumulative": "Enregistrer les combinaisons"
 		},
 		"identity": {
 			"sellerIdentity": "Identité du vendeur",
