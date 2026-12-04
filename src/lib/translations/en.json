@@ -713,7 +713,10 @@
 			"combinationProduct": "Combination {number} Product",
 			"addProductToCombination": "Add product to combination",
 			"addCombination": "Add combination",
-			"requiredTag": "Products with this tag (optional)"
+			"requiredTag": "Products with this tag (optional)",
+			"restrictQuantityPerAccount": "Restrict discount to a maximum qty of product per account",
+			"maxQuantityPerAccount": "Maximum quantity of each product per account",
+			"maxQuantityPerAccountHint": "Units beyond it are charged at full price, in this order as in the account's next ones. A visitor who is not signed in does not get this discount. At a till, it counts the order being rung up."
 		},
 		"identity": {
 			"sellerIdentity": "Seller identity",

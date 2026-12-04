@@ -7,6 +7,7 @@ import { ALL_PAYMENT_METHODS, type PaymentMethod } from './payment-methods';
 import { collections } from './database';
 import { employeeFromLocals, logAccountingEvent } from './accounting-log';
 import type { ClientSession, ObjectId } from 'mongodb';
+import { userQuery } from './user';
 
 const ALL_DISCOUNT_CHANNELS: readonly DiscountChannel[] = [
 	'web',
@@ -30,6 +31,26 @@ export interface DiscountContext {
 	checkoutAddress?: string;
 	cartItems: Array<{ productId: string; quantity: number; tagIds?: string[] }>;
 	isLoggedIn: boolean;
+	/**
+	 * Units each discount capped per account already gave this account, from
+	 * {@link discountUnitsTakenBy}. Missing means none, as at a till.
+	 */
+	discountUnitsTaken?: DiscountUnitsTaken;
+}
+
+/** Units already sold at a capped discount's price, by `discountUnitsKey(discountId, productId)` */
+export type DiscountUnitsTaken = Map<string, number>;
+
+function discountUnitsKey(discountId: string, productId: string): string {
+	return `${discountId}|${productId}`;
+}
+
+/**
+ * A till sells under the seller's account: the orders it holds are other customers'. A discount
+ * capped per account therefore counts the order being rung up alone there.
+ */
+function isTillChannel(channel?: DiscountChannel): boolean {
+	return channel === 'web-pos' || channel === 'pos-touch';
 }
 
 /**
@@ -68,6 +89,12 @@ export function evaluateDiscountConditions(discount: Discount, ctx: DiscountCont
 	}
 
 	if (discount.promoCode && discount.promoCode.toLowerCase() !== ctx.promoCode?.toLowerCase()) {
+		return false;
+	}
+
+	// A cap per account needs an account to count against: a visitor who is not signed in would get
+	// the discount again with every new browser session.
+	if (discount.maxQuantityPerAccount && !ctx.isLoggedIn && !isTillChannel(ctx.channel)) {
 		return false;
 	}
 
@@ -138,6 +165,8 @@ type PercentageDiscount = Discount & { mode: 'percentage' };
 interface DiscountSavings {
 	discount: PercentageDiscount;
 	discountByProduct: Map<string, number>;
+	/** Units of each product sold at the discount's price, for a discount capped per account */
+	discountedUnitsByProduct: Map<string, number>;
 	totalSaved: number;
 }
 
@@ -182,7 +211,8 @@ export function discountTargetsProduct(
 /** Compute savings for one discount applied to all eligible items in the cart */
 function computeDiscountSavings(
 	discount: PercentageDiscount,
-	items: SelectBestItem[]
+	items: SelectBestItem[],
+	discountUnitsTaken?: DiscountUnitsTaken
 ): DiscountSavings {
 	const eligibleItems = items.filter(
 		(item) =>
@@ -192,16 +222,34 @@ function computeDiscountSavings(
 			discountTargetsProduct(discount, item.product)
 	);
 
-	const discountByProduct = new Map(
-		eligibleItems.map((item) => [item.product._id, discount.percentage])
-	);
+	const discountByProduct = new Map<string, number>();
+	const discountedUnitsByProduct = new Map<string, number>();
+	const cap = discount.maxQuantityPerAccount;
+	for (const productId of new Set(eligibleItems.map((item) => item.product._id))) {
+		if (!cap) {
+			discountByProduct.set(productId, discount.percentage);
+			continue;
+		}
+		const quantity = eligibleItems
+			.filter((item) => item.product._id === productId)
+			.reduce((sum, item) => sum + item.quantity, 0);
+		const left = cap - (discountUnitsTaken?.get(discountUnitsKey(discount._id, productId)) ?? 0);
+		const units = Math.max(Math.min(quantity, left), 0);
+		if (!units) {
+			continue;
+		}
+		// Every price computation applies one percentage to a whole line: spread over the line, the
+		// discount on the capped units comes to the same total. 20% on 1 unit out of 5 is 4%.
+		discountByProduct.set(productId, (discount.percentage * units) / quantity);
+		discountedUnitsByProduct.set(productId, units);
+	}
 
 	const totalSaved = eligibleItems.reduce((sum, item) => {
 		const basePrice = (item.customPrice?.amount ?? item.product.price.amount) * item.quantity;
-		return sum + basePrice * (discount.percentage / 100);
+		return sum + basePrice * ((discountByProduct.get(item.product._id) ?? 0) / 100);
 	}, 0);
 
-	return { discount, discountByProduct, totalSaved };
+	return { discount, discountByProduct, discountedUnitsByProduct, totalSaved };
 }
 
 /**
@@ -212,13 +260,13 @@ export function selectBestDiscount(
 	discounts: Discount[],
 	items: SelectBestItem[],
 	context: DiscountContext
-): { discount: Discount; discountByProduct: Map<string, number> } | null {
+): Omit<DiscountSavings, 'totalSaved'> | null {
 	const best = discounts
 		.filter(
 			(d): d is PercentageDiscount =>
 				d.mode === 'percentage' && evaluateDiscountConditions(d, context)
 		)
-		.map((d) => computeDiscountSavings(d, items))
+		.map((d) => computeDiscountSavings(d, items, context.discountUnitsTaken))
 		.filter((result) => result.totalSaved > 0)
 		.reduce<DiscountSavings | null>(
 			(currentBest, result) =>
@@ -226,7 +274,82 @@ export function selectBestDiscount(
 			null
 		);
 
-	return best ? { discount: best.discount, discountByProduct: best.discountByProduct } : null;
+	return best
+		? {
+				discount: best.discount,
+				discountByProduct: best.discountByProduct,
+				discountedUnitsByProduct: best.discountedUnitsByProduct
+		  }
+		: null;
+}
+
+/**
+ * Units of each product this account already bought at the price of a discount capped per
+ * account, in orders paid or being paid. The account is matched on everything it signs in with:
+ * e-mail and secondary e-mails, npub, SSO, employee account and browser session.
+ *
+ * Nothing is counted at a till, which sells under the seller's account, nor for a visitor who is
+ * not signed in, who does not get a capped discount.
+ */
+export async function discountUnitsTakenBy(
+	user: UserIdentifier,
+	discounts: Discount[],
+	channel?: DiscountChannel,
+	session?: ClientSession
+): Promise<DiscountUnitsTaken> {
+	const cappedIds = discounts.filter((d) => d.maxQuantityPerAccount).map((d) => d._id);
+	if (!cappedIds.length || isTillChannel(channel) || !isAuthenticated(user)) {
+		return new Map();
+	}
+
+	const rows = await collections.orders
+		.aggregate<{ _id: { discountId: string; productId: string }; quantity: number }>(
+			[
+				{
+					$match: {
+						...userQuery(user),
+						status: { $in: ['pending', 'paid'] },
+						'items.cappedDiscount._id': { $in: cappedIds }
+					}
+				},
+				{ $unwind: '$items' },
+				{ $match: { 'items.cappedDiscount._id': { $in: cappedIds } } },
+				{
+					$group: {
+						_id: { discountId: '$items.cappedDiscount._id', productId: '$items.product._id' },
+						quantity: { $sum: '$items.cappedDiscount.quantity' }
+					}
+				}
+			],
+			{ session }
+		)
+		.toArray();
+
+	return new Map(
+		rows.map((row) => [discountUnitsKey(row._id.discountId, row._id.productId), row.quantity])
+	);
+}
+
+/**
+ * Shares the units a capped discount gives each product among the lines carrying it, first line
+ * first, so the order records exactly what the cap will count next time.
+ */
+export function cappedDiscountPerLine(
+	best: Pick<DiscountSavings, 'discount' | 'discountedUnitsByProduct'> | null,
+	lines: Array<{ productId: string; quantity: number }>
+): Array<{ _id: string; quantity: number } | undefined> {
+	if (!best?.discount.maxQuantityPerAccount) {
+		return lines.map(() => undefined);
+	}
+	const left = new Map(best.discountedUnitsByProduct);
+	return lines.map((line) => {
+		const units = Math.min(line.quantity, left.get(line.productId) ?? 0);
+		if (!units) {
+			return undefined;
+		}
+		left.set(line.productId, (left.get(line.productId) ?? 0) - units);
+		return { _id: best.discount._id, quantity: units };
+	});
 }
 
 /**
@@ -286,6 +409,7 @@ export interface DiscountConditionFields {
 	contactAddresses?: string[];
 	requiredTagIds?: string[];
 	productCombinations?: ProductCombination[];
+	maxQuantityPerAccount?: number;
 	showBadge: boolean;
 	showExpirationBanner: boolean;
 }
@@ -373,6 +497,14 @@ export function parseDiscountConditionFields(formData: FormData): DiscountCondit
 
 	const productCombinations = parseProductCombinations(formData);
 
+	let maxQuantityPerAccount: number | undefined;
+	if (formData.get('restrictQuantityPerAccount') === 'on') {
+		maxQuantityPerAccount = Number(formData.get('maxQuantityPerAccount'));
+		if (!Number.isInteger(maxQuantityPerAccount) || maxQuantityPerAccount < 1) {
+			throw error(400, 'The maximum quantity per account must be a whole number of at least 1');
+		}
+	}
+
 	return {
 		...(promoCode && { promoCode }),
 		...(channels && { channels }),
@@ -382,6 +514,7 @@ export function parseDiscountConditionFields(formData: FormData): DiscountCondit
 		...(contactAddresses && { contactAddresses }),
 		...(requiredTagIds.length && { requiredTagIds }),
 		...(productCombinations.length && { productCombinations }),
+		...(maxQuantityPerAccount && { maxQuantityPerAccount }),
 		showBadge: formData.get('showBadge') === 'on',
 		showExpirationBanner: formData.get('showExpirationBanner') === 'on'
 	};
@@ -438,7 +571,9 @@ export function isPublicZeroCriteriaDiscount(
 		!d.billingCountry &&
 		!d.contactAddresses?.length &&
 		!d.requiredTagIds?.length &&
-		!d.productCombinations?.length
+		!d.productCombinations?.length &&
+		// Capped, the discount is not the price everyone pays.
+		!d.maxQuantityPerAccount
 	);
 }
 

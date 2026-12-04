@@ -21,6 +21,7 @@
 	// That is what lets a customer subscribe and buy in the same order (#2718).
 	$: combinationProductList = [...availableProductList, ...subscriptions];
 	let wholeCatalog = data.discount.wholeCatalog;
+	let restrictQuantityPerAccount = !!data.discount.maxQuantityPerAccount;
 	let mode = data.discount.mode;
 	let productFree: string[] = [];
 	if (data.discount.mode === 'freeProducts') {
@@ -351,6 +352,30 @@
 					/>
 				</label>
 			{/if}
+		{/if}
+		<label class="checkbox-label">
+			<input
+				type="checkbox"
+				name="restrictQuantityPerAccount"
+				class="form-checkbox"
+				bind:checked={restrictQuantityPerAccount}
+			/>
+			{t('admin.discount.restrictQuantityPerAccount')}
+		</label>
+		{#if restrictQuantityPerAccount}
+			<label class="form-label">
+				{t('admin.discount.maxQuantityPerAccount')}
+				<input
+					class="form-input"
+					type="number"
+					min="1"
+					step="1"
+					name="maxQuantityPerAccount"
+					value={data.discount.maxQuantityPerAccount ?? 1}
+					required
+				/>
+				<span class="text-sm">{t('admin.discount.maxQuantityPerAccountHint')}</span>
+			</label>
 		{/if}
 	{/if}
 

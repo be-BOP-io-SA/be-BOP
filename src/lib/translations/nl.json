@@ -713,7 +713,10 @@
 			"combinationProduct": "Product van combinatie {number}",
 			"addProductToCombination": "Product toevoegen aan combinatie",
 			"addCombination": "Combinatie toevoegen",
-			"requiredTag": "Producten met deze tag (optioneel)"
+			"requiredTag": "Producten met deze tag (optioneel)",
+			"restrictQuantityPerAccount": "Korting beperken tot een maximale hoeveelheid product per account",
+			"maxQuantityPerAccount": "Maximale hoeveelheid van elk product per account",
+			"maxQuantityPerAccountHint": "Eenheden daarboven worden tegen de volle prijs berekend, in deze bestelling en in de volgende van het account. Een bezoeker die niet is ingelogd krijgt deze korting niet. Aan de kassa telt de lopende bestelling."
 		},
 		"identity": {
 			"sellerIdentity": "Identiteit van de verkoper",

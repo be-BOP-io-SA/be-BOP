@@ -75,7 +75,9 @@ import type { LanguageKey } from '$lib/translations';
 import { filterNullish } from '$lib/utils/fillterNullish';
 import type { Discount } from '$lib/types/Discount';
 import {
+	cappedDiscountPerLine,
 	collectUserAddresses,
+	discountUnitsTakenBy,
 	getActivePercentageDiscounts,
 	isAuthenticated,
 	selectBestDiscount
@@ -655,6 +657,7 @@ export async function createOrder(
 		chosenVariations?: Record<string, string>;
 		depositPercentage?: number;
 		discountPercentage?: number;
+		cappedDiscount?: { _id: string; quantity: number };
 		freeProductSources?: { subscriptionId: string; quantity: number }[];
 		booking?: Cart['items'][0]['booking'] & { _id: ObjectId };
 	}>,
@@ -887,7 +890,13 @@ export async function createOrder(
 			quantity: i.quantity,
 			tagIds: i.product.tagIds
 		})),
-		isLoggedIn: isAuthenticated(params.user)
+		isLoggedIn: isAuthenticated(params.user),
+		discountUnitsTaken: await discountUnitsTakenBy(
+			params.user,
+			activeDiscounts,
+			params.channel,
+			params.session
+		)
 	});
 
 	const bestDiscountSubIds = bestAutoDiscount?.discount.subscriptionIds;
@@ -909,10 +918,17 @@ export async function createOrder(
 		...subIdsBoughtNow.map((id) => `${id} (bought in this order)`)
 	];
 
-	for (const item of items) {
-		// POS per-item manual discount has highest priority — preserve it via ??=
-		item.discountPercentage ??= bestAutoDiscount?.discountByProduct.get(item.product._id);
-	}
+	// A line with a manual discount takes nothing from a capped discount: the cap counts the lines
+	// the automatic discount actually reached.
+	const autoDiscountedItems = items.filter((item) => item.discountPercentage === undefined);
+	const cappedDiscounts = cappedDiscountPerLine(
+		bestAutoDiscount,
+		autoDiscountedItems.map((item) => ({ productId: item.product._id, quantity: item.quantity }))
+	);
+	autoDiscountedItems.forEach((item, i) => {
+		item.discountPercentage = bestAutoDiscount?.discountByProduct.get(item.product._id);
+		item.cappedDiscount = cappedDiscounts[i];
+	});
 
 	// Subscription pricing schedule: override the billed amount with the current phase price
 	// so `computePriceInfo` and downstream totals reflect it. The active phase comes from the
@@ -1483,6 +1499,7 @@ export async function createOrder(
 				chosenVariations: item.chosenVariations,
 				depositPercentage: item.depositPercentage,
 				discountPercentage: item.discountPercentage,
+				...(item.cappedDiscount && { cappedDiscount: item.cappedDiscount }),
 				freeQuantity: priceInfo.perItem[i].usedFreeUnits,
 				freeProductSources: item.freeProductSources,
 				...(item.product.bookingSpec &&

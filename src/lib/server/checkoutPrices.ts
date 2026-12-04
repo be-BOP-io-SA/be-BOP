@@ -3,6 +3,7 @@ import type { Product } from '$lib/types/Product';
 import { collections } from './database';
 import {
 	collectUserAddresses,
+	discountUnitsTakenBy,
 	getActivePercentageDiscounts,
 	isAuthenticated,
 	selectBestDiscount,
@@ -68,7 +69,12 @@ export async function checkoutPrices(params: {
 			quantity: item.quantity,
 			tagIds: item.product.tagIds
 		})),
-		isLoggedIn: isAuthenticated(user)
+		isLoggedIn: isAuthenticated(user),
+		discountUnitsTaken: await discountUnitsTakenBy(
+			user,
+			activeDiscounts,
+			webChannelForUser(params.locals.user?.hasPosOptions)
+		)
 	};
 	// Countries that can influence discount eligibility, split by condition axis.
 	// Any other country produces the same result (condition fails), so we only vary these.
