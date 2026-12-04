@@ -712,7 +712,10 @@
 			"combinationProduct": "Produkt der Kombination {number}",
 			"addProductToCombination": "Produkt zur Kombination hinzufügen",
 			"addCombination": "Kombination hinzufügen",
-			"requiredTag": "Produkte mit diesem Tag (optional)"
+			"requiredTag": "Produkte mit diesem Tag (optional)",
+			"restrictQuantityPerAccount": "Rabatt auf eine Höchstmenge pro Produkt und Konto beschränken",
+			"maxQuantityPerAccount": "Höchstmenge jedes Produkts pro Konto",
+			"maxQuantityPerAccountHint": "Darüber hinausgehende Einheiten werden zum vollen Preis berechnet, in dieser Bestellung wie in den folgenden des Kontos. Ein nicht angemeldeter Besucher erhält diesen Rabatt nicht. An der Kasse zählt die laufende Bestellung."
 		},
 		"identity": {
 			"sellerIdentity": "Verkäuferidentität",

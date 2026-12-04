@@ -712,7 +712,10 @@
 			"combinationProduct": "Producto de la combinación {number}",
 			"addProductToCombination": "Añadir producto a la combinación",
 			"addCombination": "Añadir combinación",
-			"requiredTag": "Productos con esta etiqueta (opcional)"
+			"requiredTag": "Productos con esta etiqueta (opcional)",
+			"restrictQuantityPerAccount": "Limitar el descuento a una cantidad máxima de producto por cuenta",
+			"maxQuantityPerAccount": "Cantidad máxima de cada producto por cuenta",
+			"maxQuantityPerAccountHint": "Las unidades que la superen se cobran a precio completo, en este pedido como en los siguientes de la cuenta. Un visitante sin sesión iniciada no obtiene este descuento. En caja, cuenta el pedido en curso."
 		},
 		"identity": {
 			"sellerIdentity": "Identidad del vendedor",
