@@ -26,7 +26,6 @@ import { runtimeConfig } from './runtime-config';
 import type { SubscriptionDuration } from '$lib/types/SubscriptionDuration';
 import {
 	buildPricingScheduleSnapshot,
-	currentFundingReminderSeconds,
 	freeProductsForUser,
 	generateSubscriptionNumber,
 	resolveSubscriptionDuration
@@ -60,8 +59,9 @@ import {
 } from './orderBookkeeping';
 import { refreshAvailableStockInDb } from './product';
 import { checkCartItems } from './cart';
+import { subscriptionOccupiesSlot, subscriptionsAwaitingPayment } from './saleLock';
 import { handleOrderTabAfterPayment } from './orderTab';
-import { userQuery } from './user';
+import { subscriptionRightsQuery, userQuery } from './user';
 import { SMTP_USER } from '$lib/server/env-config';
 import { toCurrency } from '$lib/utils/toCurrency';
 import { escapeHtml } from '$lib/utils/escapeHtml';
@@ -75,7 +75,9 @@ import type { LanguageKey } from '$lib/translations';
 import { filterNullish } from '$lib/utils/fillterNullish';
 import type { Discount } from '$lib/types/Discount';
 import {
+	cappedDiscountPerLine,
 	collectUserAddresses,
+	discountUnitsTakenBy,
 	getActivePercentageDiscounts,
 	isAuthenticated,
 	selectBestDiscount
@@ -655,6 +657,7 @@ export async function createOrder(
 		chosenVariations?: Record<string, string>;
 		depositPercentage?: number;
 		discountPercentage?: number;
+		cappedDiscount?: { _id: string; quantity: number };
 		freeProductSources?: { subscriptionId: string; quantity: number }[];
 		booking?: Cart['items'][0]['booking'] & { _id: ObjectId };
 	}>,
@@ -686,6 +689,13 @@ export async function createOrder(
 			justification: string;
 		};
 		clientIp?: string;
+		/**
+		 * False once the visitor has had too many typed addresses compared with the lists (see
+		 * `mayMatchTypedAddress`): the address they typed stays the order's contact address, but it
+		 * opens no discount and no list. Absent means it may be compared, as for every caller that
+		 * does not take the address from a visitor.
+		 */
+		typedAddressMayMatchLists?: boolean;
 		note?: string;
 		receiptNote?: string;
 		customCheckoutFields?: CollectedCheckoutField[];
@@ -810,7 +820,16 @@ export async function createOrder(
 		}
 	}
 
-	await checkCartItems(items, params.cart);
+	// The address typed at checkout answers the lists of a visitor who is not signed in.
+	const typedAddressWithheld = params.typedAddressMayMatchLists === false;
+	await checkCartItems(
+		items,
+		params.cart && {
+			user: params.cart.user,
+			checkoutAddress: email || npubAddress || '',
+			typedAddressWithheld
+		}
+	);
 
 	const isDigital = products.every((product) => !product.shipping);
 	const shippingPrice = {
@@ -851,7 +870,7 @@ export async function createOrder(
 
 	const paidSubs = await collections.paidSubscriptions
 		.find({
-			...userQuery(params.user),
+			...subscriptionRightsQuery(params.user, email || npubAddress),
 			paidUntil: { $gt: new Date() }
 		})
 		.toArray();
@@ -865,37 +884,50 @@ export async function createOrder(
 		deliveryCountry: params.userVatCountry,
 		billingCountry: params.billingAddress?.country,
 		userContactAddresses: collectUserAddresses(params.user),
+		checkoutAddress: typedAddressWithheld ? undefined : email || npubAddress,
 		cartItems: items.map((i) => ({
 			productId: i.product._id,
 			quantity: i.quantity,
 			tagIds: i.product.tagIds
 		})),
-		isLoggedIn: isAuthenticated(params.user)
+		isLoggedIn: isAuthenticated(params.user),
+		discountUnitsTaken: await discountUnitsTakenBy(
+			params.user,
+			activeDiscounts,
+			params.channel,
+			params.session
+		)
 	});
 
-	const bestDiscountSubIds = bestAutoDiscount?.discount.subscriptionIds;
-	const usedSubIds = bestDiscountSubIds?.length
-		? paidSubs
-				.filter((sub) => bestDiscountSubIds.includes(sub.productId))
-				.map((sub) => sub.productId)
-		: [];
+	const appliedDiscounts = bestAutoDiscount?.discounts ?? [];
+	const bestDiscountSubIds = [...new Set(appliedDiscounts.flatMap((d) => d.subscriptionIds ?? []))];
+	const usedSubIds = paidSubs
+		.filter((sub) => bestDiscountSubIds.includes(sub.productId))
+		.map((sub) => sub.productId);
 	// A subscription bought in this very order that opened the discount, when the discount accepts
 	// one in the cart: the note names it, so the shop sees why a non-member got the member price.
-	const subIdsBoughtNow =
-		bestDiscountSubIds?.length && bestAutoDiscount?.discount.acceptSubscriptionInCart
-			? bestDiscountSubIds.filter(
-					(id) => !usedSubIds.includes(id) && items.some((item) => item.product._id === id)
-			  )
-			: [];
+	const subIdsAcceptedInCart = appliedDiscounts
+		.filter((d) => d.acceptSubscriptionInCart)
+		.flatMap((d) => d.subscriptionIds ?? []);
+	const subIdsBoughtNow = [...new Set(subIdsAcceptedInCart)].filter(
+		(id) => !usedSubIds.includes(id) && items.some((item) => item.product._id === id)
+	);
 	const discountSubscriptions = [
 		...usedSubIds,
 		...subIdsBoughtNow.map((id) => `${id} (bought in this order)`)
 	];
 
-	for (const item of items) {
-		// POS per-item manual discount has highest priority — preserve it via ??=
-		item.discountPercentage ??= bestAutoDiscount?.discountByProduct.get(item.product._id);
-	}
+	// A line with a manual discount takes nothing from a capped discount: the cap counts the lines
+	// the automatic discount actually reached.
+	const autoDiscountedItems = items.filter((item) => item.discountPercentage === undefined);
+	const cappedDiscounts = cappedDiscountPerLine(
+		bestAutoDiscount,
+		autoDiscountedItems.map((item) => ({ productId: item.product._id, quantity: item.quantity }))
+	);
+	autoDiscountedItems.forEach((item, i) => {
+		item.discountPercentage = bestAutoDiscount?.discountByProduct.get(item.product._id);
+		item.cappedDiscount = cappedDiscounts[i];
+	});
 
 	// Subscription pricing schedule: override the billed amount with the current phase price
 	// so `computePriceInfo` and downstream totals reflect it. The active phase comes from the
@@ -938,7 +970,8 @@ export async function createOrder(
 		discount: discountInfo,
 		freeProductUnits: await freeProductsForUser(
 			params.user,
-			items.map((item) => item.product._id)
+			items.map((item) => item.product._id),
+			email || npubAddress
 		),
 		userCountry: params.userVatCountry,
 		vatExempted: runtimeConfig.vatExempted,
@@ -953,7 +986,7 @@ export async function createOrder(
 			let quantityToConsume = price.usedFreeUnits;
 			const freeProductSubscriptions = await collections.paidSubscriptions
 				.find({
-					...userQuery(params.user),
+					...subscriptionRightsQuery(params.user, email || npubAddress),
 					[`freeProductsById.${item.product._id}.available`]: { $gt: 0 },
 					paidUntil: { $gt: new Date() }
 				})
@@ -1041,29 +1074,21 @@ export async function createOrder(
 			{ session: params.session }
 		);
 
-		if (existingSubscription) {
-			const reminderSeconds = currentFundingReminderSeconds(existingSubscription, product);
-			if (subSeconds(existingSubscription.paidUntil, reminderSeconds) > new Date()) {
-				throw error(
-					400,
-					'You already have an active subscription for this product: ' +
-						product.name +
-						', which is not due for renewal yet.'
-				);
-			}
+		// The same rule the cart applies, see `subscriptionsAwaitingPayment`.
+		if (existingSubscription && subscriptionOccupiesSlot(existingSubscription, product)) {
+			throw error(
+				400,
+				'You already have an active subscription for this product: ' +
+					product.name +
+					', which is not due for renewal yet.'
+			);
 		}
 
-		// `payment` was replaced by the `payments` array long ago, so this filter matched nothing
-		// and the guard never fired — letting a buyer stack unpaid orders that each snapshot the
-		// pricing schedule's intro phase, then pay them all at the intro price.
+		// Unpaid orders each snapshot the pricing schedule's intro phase: letting them stack would
+		// let a buyer pay them all at the intro price.
 		if (
-			await collections.orders.countDocuments(
-				{
-					...userQuery(subscriptionUser),
-					'items.product._id': product._id,
-					status: 'pending'
-				},
-				{ limit: 1 }
+			(await subscriptionsAwaitingPayment(subscriptionUser, [product._id], params.session)).has(
+				product._id
 			)
 		) {
 			throw error(400, 'You already have a pending order for this product: ' + product.name);
@@ -1473,6 +1498,7 @@ export async function createOrder(
 				chosenVariations: item.chosenVariations,
 				depositPercentage: item.depositPercentage,
 				discountPercentage: item.discountPercentage,
+				...(item.cappedDiscount && { cappedDiscount: item.cappedDiscount }),
 				freeQuantity: priceInfo.perItem[i].usedFreeUnits,
 				freeProductSources: item.freeProductSources,
 				...(item.product.bookingSpec &&
@@ -1589,6 +1615,9 @@ export async function createOrder(
 					}
 				}),
 			...(bestAutoDiscount && { appliedAutoDiscountId: bestAutoDiscount.discount._id }),
+			...(appliedDiscounts.length > 1 && {
+				appliedAutoDiscountIds: appliedDiscounts.map((d) => d._id)
+			}),
 			...(params.clientIp && { clientIp: params.clientIp }),
 			currencySnapshot: {
 				main: {

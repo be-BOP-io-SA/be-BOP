@@ -322,6 +322,11 @@ const baseConfig = {
 		forbidTouchWhenSessionClosed: true
 	},
 	displayNewsletterCommercialProspection: false,
+	/**
+	 * Groups of discount ids that apply together instead of only the biggest one: each discount on
+	 * its own products, the biggest one on a product two of them reach (#2909).
+	 */
+	cumulativeDiscountCombinations: [] as string[][],
 	cartMaxSeparateItems: null as null | number,
 	physicalCartMinAmount: null as null | number,
 	websiteTitle: 'Ma boutique be-BOP',

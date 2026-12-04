@@ -16,23 +16,31 @@ import {
 import { availableContactModes } from '$lib/server/contact-modes';
 import { contactModesOrEmail } from '$lib/types/ContactMode';
 import { runtimeConfig } from '$lib/server/runtime-config';
-import { checkCartItems, getCartFromDb } from '$lib/server/cart.js';
+import {
+	CART_ERROR_CODES,
+	cartErrorBody,
+	checkCartItems,
+	getCartFromDb
+} from '$lib/server/cart.js';
 import { applyResolvedStock } from '$lib/server/product.js';
 import { userIdentifier, userQuery } from '$lib/server/user.js';
+import { checkoutPrices } from '$lib/server/checkoutPrices';
 import { CUSTOMER_ROLE_ID } from '$lib/types/User.js';
-import {
-	collectUserAddresses,
-	getActivePercentageDiscounts,
-	isAuthenticated,
-	selectBestDiscount,
-	webChannelForUser
-} from '$lib/server/discount';
+import { isAuthenticated, webChannelForUser } from '$lib/server/discount';
 import { validateEmailOrNpub } from '$lib/server/nostr.js';
 import type { JsonObject } from 'type-fest';
 import { rateLimit } from '$lib/server/rateLimit.js';
+import { mayMatchTypedAddress } from '$lib/server/typedAddressBudget';
 import { cmsFromContent } from '$lib/server/cms';
 import { omit } from '$lib/utils/omit.js';
 import { set } from '$lib/utils/set';
+import {
+	acceptedConsentOptinIds as acceptedOptinIdsFor,
+	displayedConsentOptins,
+	recordConsentChoice,
+	signedInConsentAddress,
+	type ConsentAddress
+} from '$lib/server/consentOptins';
 import { ObjectId } from 'mongodb';
 import type { Tag } from '$lib/types/Tag';
 import {
@@ -44,6 +52,8 @@ import {
 export async function load({ parent, locals }) {
 	const parentData = await parent();
 
+	// Resolve stock for cart items first: the refusals below read it. The sale lock settings,
+	// customer list included, are read by the evaluator itself.
 	const cartItemsWithResolvedStock = await Promise.all(
 		parentData.cart.items.map(async (item) => ({
 			...item,
@@ -116,60 +126,15 @@ export async function load({ parent, locals }) {
 			? 'employee'
 			: undefined;
 
-	// Precompute auto discount per payment method so the frontend can switch live
-	const activeDiscounts = await getActivePercentageDiscounts();
-	const paidSubs = await collections.paidSubscriptions
-		.find({ ...userQuery(userIdentifier(locals)), paidUntil: { $gt: new Date() } })
-		.toArray();
-	const user = userIdentifier(locals);
-	const discountItemsForEval = cartItemsWithResolvedStock.map((i) => ({
-		product: i.product,
-		quantity: i.quantity,
-		...(i.customPrice && { customPrice: i.customPrice })
-	}));
-	const baseDiscountContext = {
-		userSubscriptionIds: paidSubs.map((s) => s.productId),
+	// The discounts depend on the address typed in the contact field for a visitor who is not
+	// signed in: the page asks `/checkout/prices` again each time it changes.
+	const contactAddressCounts = !isAuthenticated(userIdentifier(locals));
+	const { discountByContext, relevantShipCountries, relevantBillCountries } = await checkoutPrices({
+		locals,
+		items: cartItemsWithResolvedStock,
 		promoCode: parentData.cart.promoCode,
-		channel: webChannelForUser(locals.user?.hasPosOptions),
-		userContactAddresses: collectUserAddresses(user),
-		cartItems: cartItemsWithResolvedStock.map((i) => ({
-			productId: i.product._id,
-			quantity: i.quantity,
-			tagIds: i.product.tagIds
-		})),
-		isLoggedIn: isAuthenticated(user)
-	};
-	// Countries that can influence discount eligibility, split by condition axis.
-	// Any other country produces the same result (condition fails), so we only vary these.
-	// '' sentinel = "country not relevant to this axis".
-	const relevantShipCountries = [
-		...new Set(activeDiscounts.flatMap((d) => (d.deliveryCountry ? [d.deliveryCountry] : [])))
-	];
-	const relevantBillCountries = [
-		...new Set(activeDiscounts.flatMap((d) => (d.billingCountry ? [d.billingCountry] : [])))
-	];
-	const shipKeys: Array<CountryAlpha2 | ''> = ['', ...relevantShipCountries];
-	const billKeys: Array<CountryAlpha2 | ''> = ['', ...relevantBillCountries];
-
-	// Key format: `${ship}|${bill}|${method}`. Frontend normalizes each chosen country to ''
-	// unless it appears in the corresponding relevant list, then looks up the precomputed best.
-	const discountByContext: Record<string, Record<string, number>> = Object.fromEntries(
-		shipKeys.flatMap((ship) =>
-			billKeys.flatMap((bill) =>
-				methods.flatMap((method) => {
-					const best = selectBestDiscount(activeDiscounts, discountItemsForEval, {
-						...baseDiscountContext,
-						...(ship && { deliveryCountry: ship }),
-						...(bill && { billingCountry: bill }),
-						paymentMethod: method
-					});
-					return best
-						? [[`${ship}|${bill}|${method}`, Object.fromEntries(best.discountByProduct)]]
-						: [];
-				})
-			)
-		)
-	);
+		methods
+	});
 
 	const posSubtypes = await collections.posPaymentSubtypes
 		.find({ disabled: { $ne: true } })
@@ -193,6 +158,7 @@ export async function load({ parent, locals }) {
 			label
 		})),
 		discountByContext,
+		contactAddressCounts,
 		relevantShipCountries,
 		relevantBillCountries,
 		reportingTags,
@@ -203,13 +169,14 @@ export async function load({ parent, locals }) {
 			lastName: personalInfoConnected?.lastName,
 			address: personalInfoConnected?.address,
 			_id: personalInfoConnected?._id.toString(),
-			newsletter: personalInfoConnected?.newsletter,
+			// Only a signed-in customer sees their choice: it would reveal what an address accepted.
+			consentOptinIds: await acceptedOptinIdsFor(signedInConsentAddress(locals)),
 			npub: personalInfoConnected?.npub,
 			email: personalInfoConnected?.email
 		},
 		shopInformation: runtimeConfig.shopInformation,
 		isBillingAddressMandatory: runtimeConfig.isBillingAddressMandatory,
-		displayNewsletterCommercialProspection: runtimeConfig.displayNewsletterCommercialProspection,
+		consentOptins: await displayedConsentOptins(locals.language),
 		noProBilling: runtimeConfig.noProBilling,
 		posSubtypes: posSubtypes.map((subtype) => ({
 			slug: subtype.slug,
@@ -379,6 +346,7 @@ export const actions = {
 		const rawAddress = String(formData.get('paymentStatusAddress') ?? '').trim();
 		let npubAddress: string | undefined;
 		let email: string | undefined;
+		let typedConsentAddress: ConsentAddress | null = null;
 		if (rawAddress) {
 			const addressResult = validateEmailOrNpub(
 				rawAddress,
@@ -387,6 +355,7 @@ export const actions = {
 			if ('error' in addressResult) {
 				throw error(400, 'Invalid notification address');
 			}
+			typedConsentAddress = addressResult;
 			if (addressResult.kind === 'email') {
 				email = addressResult.address;
 			} else {
@@ -398,18 +367,6 @@ export const actions = {
 		if (shippingInfo && !shippingInfo.shipping.state) {
 			delete shippingInfo.shipping.state;
 		}
-		const newsletterProspection = runtimeConfig.displayNewsletterCommercialProspection
-			? z
-					.object({
-						newsletter: z
-							.object({
-								seller: z.boolean({ coerce: true }).default(false),
-								partner: z.boolean({ coerce: true }).default(false)
-							})
-							.optional()
-					})
-					.parse(json)
-			: null;
 		const note = json.noteContent
 			? z
 					.object({
@@ -512,28 +469,6 @@ export const actions = {
 			throw error(400, 'You must acknowledge that you offer delivery fees and add a justification');
 		}
 
-		if (
-			runtimeConfig.displayNewsletterCommercialProspection &&
-			newsletterProspection &&
-			(newsletterProspection.newsletter?.partner || newsletterProspection.newsletter?.seller)
-		) {
-			await collections.personalInfo.updateOne(
-				userQuery(userIdentifier(locals)),
-				{
-					$set: {
-						newsletter: newsletterProspection.newsletter,
-						...(npubAddress && { npub: npubAddress }),
-						...(email && { email: email }),
-						updatedAt: new Date(),
-						user: userIdentifier(locals)
-					},
-					$setOnInsert: { createdAt: new Date() }
-				},
-				{
-					upsert: true
-				}
-			);
-		}
 		const physicalFullyPaid =
 			locals.user?.hasPosOptions && runtimeConfig.defaultOnLocation
 				? z
@@ -623,6 +558,13 @@ export const actions = {
 		const customCheckoutFields = collectCheckoutFieldValues(enabledCheckoutFields, json);
 
 		rateLimit(locals.clientIp, 'email', 10, { minutes: 1 });
+		// The order must not tell a listed address from another to someone trying them one after
+		// another, as the price shown at checkout must not: see `mayMatchTypedAddress`.
+		const typedAddress = email || npubAddress;
+		const typedAddressMayMatchLists =
+			!typedAddress ||
+			isAuthenticated(userIdentifier(locals)) ||
+			mayMatchTypedAddress({ ip: locals.clientIp, sessionId: locals.sessionId }, typedAddress);
 		let orderId = '';
 		try {
 			await withTransaction(async (session) => {
@@ -683,6 +625,7 @@ export const actions = {
 						...(note && { note: note.noteContent }),
 						...(customCheckoutFields.length && { customCheckoutFields }),
 						...(agreements.allowCollectIP && { clientIp: locals.clientIp }),
+						typedAddressMayMatchLists,
 						...(locals.user?.hasPosOptions &&
 							runtimeConfig.deliveryFees.allowFreeForPOS &&
 							offerDeliveryFees && { reasonOfferDeliveryFees }),
@@ -708,6 +651,18 @@ export const actions = {
 				);
 			});
 		} catch (err) {
+			// A typed cart error means the cart itself is no longer orderable. The cart page says
+			// why, in the customer's own language, and keeps their cart intact; a raw 400 page
+			// says nothing and loses them.
+			const refusal = cartErrorBody(err);
+			// A list is answered on the address typed here, so the refusal is told here: the cart
+			// cannot know it.
+			if (refusal?.code === 'NOT_WHITELISTED') {
+				return fail(400, { notOnList: true });
+			}
+			if (refusal?.code && CART_ERROR_CODES.includes(refusal.code)) {
+				throw redirect(303, '/cart');
+			}
 			if (err instanceof PaymentGenerationError) {
 				console.error('PaymentGenerationError on /checkout:', err.method, err.reason);
 				await notifySuperAdminPaymentFailure({
@@ -727,6 +682,14 @@ export const actions = {
 				}
 			}
 			throw err;
+		}
+		// Only an order actually placed records the opt-ins ticked with it: a submit the checks above
+		// refuse, or an order that fails, leaves the customer's choice as it was. The order exists by
+		// now: a choice that cannot be saved must not turn it into an error page.
+		try {
+			await recordConsentChoice({ locals, formData, typedAddress: typedConsentAddress });
+		} catch (err) {
+			console.error('Could not record the opt-ins ticked at checkout:', err);
 		}
 		throw redirect(303, `/order/${orderId}${displayHeadless}`);
 	}

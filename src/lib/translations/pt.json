@@ -372,7 +372,8 @@
 				"galleries": "Galerias",
 				"schedules": "Agendas",
 				"leaderboards": "Classificações",
-				"searchlists": "Listas de pesquisa"
+				"searchlists": "Listas de pesquisa",
+				"consent": "Consentimentos"
 			},
 			"closeMenu": "Fechar menu",
 			"brandHome": "Admin",
@@ -712,7 +713,14 @@
 			"combinationProduct": "Produto da combinação {number}",
 			"addProductToCombination": "Adicionar produto à combinação",
 			"addCombination": "Adicionar combinação",
-			"requiredTag": "Produtos com esta etiqueta (opcional)"
+			"requiredTag": "Produtos com esta etiqueta (opcional)",
+			"restrictQuantityPerAccount": "Limitar o desconto a uma quantidade máxima de produto por conta",
+			"maxQuantityPerAccount": "Quantidade máxima de cada produto por conta",
+			"maxQuantityPerAccountHint": "As unidades acima são cobradas a preço cheio, nesta encomenda como nas seguintes da conta. Um visitante sem sessão iniciada não recebe este desconto. Na caixa, conta a encomenda em curso.",
+			"cumulativeTitle": "Descontos cumulativos",
+			"cumulativeHint": "Os descontos de uma mesma combinação aplicam-se juntos em vez de apenas o maior, cada um nos seus produtos. Num produto abrangido por dois deles, mantém-se o maior: -20 % e -30 % dão -30 %, não -50 %.",
+			"addCumulativeCombination": "Adicionar combinação",
+			"saveCumulative": "Guardar combinações"
 		},
 		"identity": {
 			"sellerIdentity": "Identidade do vendedor",
@@ -1114,7 +1122,7 @@
 			"removePopinProductPrice": "Remover o preço do produto no pop-in ao adicionar ao carrinho",
 			"checkout": "Finalização de compra",
 			"showCheckoutButtonOnProductPage": "Exibir botão \"finalizar compra\" na página do produto",
-			"displayNewsletterCommercialProspection": "Exibir opção de newsletter + prospecção comercial (desativada por padrão)",
+			"displayNewsletterCommercialProspection": "Mostrar os consentimentos de solicitação de clientes",
 			"requestIpCollectionOnDeliverylessOrder": "Solicitar coleta de IP em pedidos sem entrega",
 			"mandatoryBillingAddress": "Endereço de faturamento obrigatório",
 			"onlyAllowNonBusinessCustomers": "Permitir apenas clientes particulares (sem opção de faturamento empresarial)",
@@ -1774,7 +1782,24 @@
 			"phasePriceHint": "Teste gratuito = 0. Moeda herdada do produto.",
 			"phaseReminderBeforeEnd": "Lembrete antes do fim",
 			"phaseReminderHint": "0 = sem lembrete",
-			"addPhase": "Adicionar fase"
+			"addPhase": "Adicionar fase",
+			"saleLocks": {
+				"maxPerPerson": "Quantidade máxima por pessoa",
+				"noLimit": "Sem limite",
+				"maxPerPersonHint": "Contada em todas as encomendas do cliente, não por encomenda. Deixe vazio para não haver limite. As encomendas a aguardar pagamento contam, e preenchê-lo exige que o cliente esteja autenticado.",
+				"subscriptionMax": "Quantidade máxima por pessoa: {max}. Uma subscrição está limitada a uma por pessoa e por produto.",
+				"whoCanOrder": "Quem pode encomendar",
+				"requiresAuthentication": "O cliente tem de estar autenticado para encomendar este produto",
+				"authForcedByCap": "Obrigatório e bloqueado, porque «{field}» está preenchido em {section}. Esvazie esse campo para desbloquear esta opção.",
+				"restrict": "Restringir quem pode encomendar este produto",
+				"restrictHint": "Qualquer pessoa que corresponda a pelo menos uma das fontes abaixo pode encomendar o produto. Os restantes veem a página do produto, com os botões de encomenda e de adicionar ao carrinho desativados. Se todas as fontes estiverem vazias, ninguém pode encomendar o produto.",
+				"emails": "Endereços de e-mail autorizados",
+				"emailsPlaceholder": "Um endereço de e-mail por linha",
+				"npubs": "Npubs autorizadas",
+				"npubsPlaceholder": "Uma npub por linha",
+				"subscribers": "Permitir os subscritores ativos de",
+				"employees": "Permitir todos os funcionários, seja qual for a sua função"
+			}
 		},
 		"specification": {
 			"addSpecification": "Adicionar especificação",
@@ -2098,6 +2123,45 @@
 			"notConfigured": "não configurado",
 			"priority": "Prioridade",
 			"systemPriority": "Prioridade do sistema"
+		},
+		"consentOptins": {
+			"manageLink": "Gerir os consentimentos de solicitação de clientes",
+			"title": "Consentimentos de solicitação de clientes",
+			"description": "Consentimentos propostos aos clientes nas páginas de pagamento e de identidade, por esta ordem, quando «Mostrar os consentimentos de solicitação de clientes» está assinalado em Definições > Geral. Só são mostrados os ativados, e um cliente só aceita um consentimento assinalando-o.",
+			"empty": "Ainda não há consentimentos.",
+			"disabledBadge": "Desativado",
+			"translations": "Traduções",
+			"edit": "Editar",
+			"deleteConfirm": "Eliminar o consentimento «{label}»? Os clientes que o aceitaram continuam listados na exportação de consentimentos.",
+			"createNew": "Adicionar um consentimento",
+			"saveSortOrder": "Guardar a ordem",
+			"editTitle": "Editar o consentimento: {label}",
+			"labelField": "Texto",
+			"labelHint": "Mostrado em todas as línguas sem tradução. Traduza-o a partir da ligação Traduções.",
+			"enabledCheckbox": "Ativado (visível para os clientes)",
+			"createButton": "Criar",
+			"cancel": "Cancelar",
+			"operationSuccess": "Guardado.",
+			"backToList": "Voltar aos consentimentos",
+			"translationsTitle": "Traduções: {label}"
+		},
+		"consent": {
+			"title": "Consentimentos",
+			"description": "Clientes que aceitaram o consentimento escolhido.",
+			"optinSelect": "Consentimento",
+			"deletedSuffix": "(eliminado)",
+			"email": "E-mail",
+			"npub": "npub",
+			"updatedAt": "Última atualização",
+			"acceptedAt": "Aceite em",
+			"empty": "Nenhum cliente aceitou este consentimento.",
+			"exportCsv": "Exportar em CSV",
+			"copyBcc": "Copiar a lista de e-mails para o campo Bcc",
+			"copied": "Copiado",
+			"count": "Clientes: {count}",
+			"optinsTab": "Consentimentos",
+			"exportTab": "Exportação",
+			"disabledSuffix": "(desativado)"
 		}
 	},
 	"ageWarning": {
@@ -2188,7 +2252,10 @@
 			"VARIATION_INVALID": "Escolha uma das opções propostas para este produto.",
 			"MAX_PER_ORDER": "Só pode encomendar {max} unidades deste produto.",
 			"INVALID_QUANTITY": "Introduza uma quantidade válida.",
-			"INVALID_PRICE": "Introduza um preço válido."
+			"INVALID_PRICE": "Introduza um preço válido.",
+			"LOGIN_REQUIRED": "Tem de iniciar sessão para encomendar este produto.",
+			"NOT_WHITELISTED": "Este produto está reservado a determinados clientes.",
+			"MAX_PER_USER": "Atingiu o máximo que pode encomendar deste produto."
 		}
 	},
 	"cartFromUrl": {
@@ -2630,7 +2697,7 @@
 		},
 		"session": {
 			"email": "Email: {email}",
-			"identityPrefill": "Pode pré-preencher a sua morada postal e a sua morada de contacto. Se fizer uma encomenda, estas informações serão pré-preenchidas. Se decidir criar uma conta mais tarde, estas informações serão guardadas para encomendas futuras.",
+			"identityPrefill": "Pode pré-preencher a sua morada postal e escolher as solicitações que aceita. Se fizer uma encomenda, estas informações serão pré-preenchidas.",
 			"npub": "Npub: {npub}",
 			"title": "Sessão",
 			"userId": "ID do utilizador: {userId}"
@@ -3331,5 +3398,8 @@
 			},
 			"emptyContent": "<p>Esta página está vazia. Edite-a para adicionar o seu conteúdo.</p>"
 		}
+	},
+	"saleLock": {
+		"login": "Iniciar sessão"
 	}
 }

@@ -270,6 +270,12 @@ export interface Order extends Timestamps {
 		 * the price in {@link currencySnaphot} by (1 - discountPercentage / 100).
 		 */
 		discountPercentage?: number;
+		/**
+		 * Units of this line sold at the price of a discount capped per account, which the cap
+		 * counts in the account's next orders. `discountPercentage` is then the discount spread
+		 * over the whole line: 20% on 1 unit out of 5 is 4% on the line.
+		 */
+		cappedDiscount?: { _id: string; quantity: number };
 		currencySnapshot: {
 			main: {
 				price: Price;
@@ -394,6 +400,11 @@ export interface Order extends Timestamps {
 	 * the order — the payment method above all — can re-check the conditions it was granted under.
 	 */
 	appliedAutoDiscountId?: string;
+	/**
+	 * Every automatic discount baked into the item prices, when a combination of cumulative
+	 * discounts applied several. `appliedAutoDiscountId` is then the one saving the most.
+	 */
+	appliedAutoDiscountIds?: string[];
 
 	clientIp?: string;
 	notes?: Note[];

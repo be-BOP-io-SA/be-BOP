@@ -1,7 +1,9 @@
 <script lang="ts">
+	import ConsentOptinCheckboxes from '$lib/components/ConsentOptinCheckboxes.svelte';
 	import { applyAction, enhance } from '$app/forms';
 	import { productLabelWithVariations } from '$lib/types/Product';
 	import { goto } from '$app/navigation';
+	import { browser } from '$app/environment';
 	import Picture from '$lib/components/Picture.svelte';
 	import PriceTag from '$lib/components/PriceTag.svelte';
 	import CheckoutFieldInput from '$lib/components/CheckoutFieldInput.svelte';
@@ -16,6 +18,7 @@
 	import { useI18n } from '$lib/i18n';
 	import NotificationAddressInput from '$lib/components/NotificationAddressInput.svelte';
 	import { contactModesOrEmail } from '$lib/types/ContactMode';
+	import { parseContactAddress } from '$lib/utils/contactAddress';
 	import Trans from '$lib/components/Trans.svelte';
 	import CmsDesign from '$lib/components/CmsDesign.svelte';
 	import { formatBookedDates } from '$lib/utils/formatBookedDates.js';
@@ -113,8 +116,48 @@
 	$: billKey = data.relevantBillCountries?.includes(effectiveBillingCountry)
 		? effectiveBillingCountry
 		: '';
+	// For a visitor who is not signed in, the address typed below may be on a discount's list, and
+	// decides whether this browser session's subscriptions still count: the server recomputes the
+	// prices for it, so the price shown is the one the order charges.
+	let pricesForAddress:
+		| { discountByContext: typeof data.discountByContext; freeProductUnits: Record<string, number> }
+		| undefined;
+	let pricesTimer: ReturnType<typeof setTimeout> | undefined;
+	// Each address is asked about once: going back to one already answered asks nothing.
+	const pricesByAddress = new Map<string, NonNullable<typeof pricesForAddress>>();
+	$: askPricesForAddress(addresses.paymentStatus);
+	function askPricesForAddress(typed: string | undefined) {
+		clearTimeout(pricesTimer);
+		// Nothing is asked while the address is being typed: only once it is one the order accepts.
+		const parsed = parseContactAddress(typed, contactModes);
+		if (!browser || !data.contactAddressCounts || 'error' in parsed) {
+			pricesForAddress = undefined;
+			return;
+		}
+		const address = parsed.address;
+		const known = pricesByAddress.get(address.toLowerCase());
+		if (known) {
+			pricesForAddress = known;
+			return;
+		}
+		pricesTimer = setTimeout(async () => {
+			const response = await fetch('/checkout/prices', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ address })
+			});
+			const current = parseContactAddress(addresses.paymentStatus, contactModes);
+			if (response.ok && 'address' in current && current.address === address) {
+				pricesForAddress = await response.json();
+				if (pricesForAddress) {
+					pricesByAddress.set(address.toLowerCase(), pricesForAddress);
+				}
+			}
+		}, 800);
+	}
+	$: discountTable = pricesForAddress?.discountByContext ?? data.discountByContext;
 	$: contextDiscountMap = baseMethod
-		? data.discountByContext?.[`${shipKey}|${billKey}|${baseMethod}`]
+		? discountTable?.[`${shipKey}|${billKey}|${baseMethod}`]
 		: undefined;
 	$: effectiveItems = items.map((item) => {
 		const isPosManual = !!item.discountJustification;
@@ -122,7 +165,10 @@
 			return item;
 		}
 		const dynamicDiscount = contextDiscountMap?.[item.product._id];
-		const discountPercentage = dynamicDiscount ?? item.discountPercentage;
+		// Once recomputed for the typed address, the cart's own discount no longer applies: it may
+		// come from a subscription or a list this address does not have.
+		const discountPercentage =
+			dynamicDiscount ?? (pricesForAddress ? undefined : item.discountPercentage);
 		return discountPercentage !== undefined ? { ...item, discountPercentage } : item;
 	});
 	$: orderDeliveryFees = computeDeliveryFees(
@@ -164,7 +210,7 @@
 		bebopCountry: data.vatCountry,
 		deliveryFeesVatProfileId: data.deliveryFees.vatProfileId,
 		deliveryFeesVatIncluded: data.deliveryFees.vatIncludedReference,
-		freeProductUnits: data.cart.freeProductUnits,
+		freeProductUnits: pricesForAddress?.freeProductUnits ?? data.cart.freeProductUnits,
 		userCountry: isDigital ? digitalCountry : country,
 		vatExempted: data.vatExempted,
 		vatNullOutsideSellerCountry: data.vatNullOutsideSellerCountry,
@@ -338,6 +384,11 @@
 			{#if form?.subscriptionAtTill}
 				<div class="alert-error">
 					{t('checkout.subscriptionAtTill')}
+				</div>
+			{/if}
+			{#if form?.notOnList}
+				<div class="alert-error">
+					{t('cart.error.NOT_WHITELISTED')}
 				</div>
 			{/if}
 			<input type="hidden" name="cartId" value={data.cartId} />
@@ -697,26 +748,12 @@
 								required={key === 'paymentStatus' && !data.hasPosOptions}
 							/>
 						</div>
-						{#if data.displayNewsletterCommercialProspection}
+						{#if data.consentOptins.length}
 							<div class="p-4 flex flex-col gap-3">
-								<label class="checkbox-label col-span-3">
-									<input
-										class="form-checkbox"
-										type="checkbox"
-										checked={data.personalInfoConnected?.newsletter?.seller ?? false}
-										name="newsletter.seller"
-									/>
-									{t('newsletter.allowSellerContact')}
-								</label>
-								<label class="checkbox-label col-span-3">
-									<input
-										class="form-checkbox"
-										type="checkbox"
-										checked={data.personalInfoConnected?.newsletter?.partner ?? false}
-										name="newsletter.partner"
-									/>
-									{t('newsletter.allowPartnerContact')}
-								</label>
+								<ConsentOptinCheckboxes
+									optins={data.consentOptins}
+									acceptedIds={data.personalInfoConnected.consentOptinIds}
+								/>
 							</div>
 						{/if}
 					</article>
