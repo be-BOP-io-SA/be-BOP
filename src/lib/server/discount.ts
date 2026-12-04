@@ -7,6 +7,7 @@ import { ALL_PAYMENT_METHODS, type PaymentMethod } from './payment-methods';
 import { collections } from './database';
 import { employeeFromLocals, logAccountingEvent } from './accounting-log';
 import type { ClientSession, ObjectId } from 'mongodb';
+import { runtimeConfig } from './runtime-config';
 
 const ALL_DISCOUNT_CHANNELS: readonly DiscountChannel[] = [
 	'web',
@@ -196,29 +197,87 @@ function computeDiscountSavings(
 	return { discount, discountByProduct, totalSaved };
 }
 
+interface SelectedDiscounts {
+	/** The discount saving the most */
+	discount: Discount;
+	/** Every discount reaching at least one product: several when a cumulative combination wins */
+	discounts: Discount[];
+	discountByProduct: Map<string, number>;
+}
+
 /**
- * Among all applicable discounts, pick the one with highest total savings across
- * the entire order. Returns null if no discount applies. (one discount per order, no stacking)
+ * Among all applicable discounts, pick the one with highest total savings across the entire
+ * order, or a combination of cumulative discounts if it saves more. Returns null if no discount
+ * applies.
+ *
+ * Discounts of a same combination apply together, each on its own products. On a product two of
+ * them reach, they do not add up: the biggest one is kept, -30% and not -50% for -20% and -30%.
  */
 export function selectBestDiscount(
 	discounts: Discount[],
 	items: SelectBestItem[],
-	context: DiscountContext
-): { discount: Discount; discountByProduct: Map<string, number> } | null {
-	const best = discounts
+	context: DiscountContext,
+	cumulativeCombinations: string[][] = runtimeConfig.cumulativeDiscountCombinations
+): SelectedDiscounts | null {
+	const applicable = discounts
 		.filter(
 			(d): d is PercentageDiscount =>
 				d.mode === 'percentage' && evaluateDiscountConditions(d, context)
 		)
 		.map((d) => computeDiscountSavings(d, items))
-		.filter((result) => result.totalSaved > 0)
-		.reduce<DiscountSavings | null>(
-			(currentBest, result) =>
-				!currentBest || result.totalSaved > currentBest.totalSaved ? result : currentBest,
-			null
-		);
+		.filter((result) => result.totalSaved > 0);
 
-	return best ? { discount: best.discount, discountByProduct: best.discountByProduct } : null;
+	const savedBy = (discountByProduct: Map<string, number>) =>
+		items.reduce((sum, item) => {
+			const basePrice = (item.customPrice?.amount ?? item.product.price.amount) * item.quantity;
+			return sum + basePrice * ((discountByProduct.get(item.product._id) ?? 0) / 100);
+		}, 0);
+
+	const candidates = [
+		...applicable.map((result) => ({ members: [result], totalSaved: result.totalSaved })),
+		...cumulativeCombinations
+			.map((combination) =>
+				applicable.filter((result) => combination.includes(result.discount._id))
+			)
+			.filter((members) => members.length > 1)
+			.map((members) => ({
+				members,
+				totalSaved: savedBy(biggestPerProduct(members).discountByProduct)
+			}))
+	];
+	const best = candidates.reduce<(typeof candidates)[number] | null>(
+		(currentBest, candidate) =>
+			!currentBest || candidate.totalSaved > currentBest.totalSaved ? candidate : currentBest,
+		null
+	);
+	if (!best) {
+		return null;
+	}
+
+	const { discountByProduct, discountIdByProduct } = biggestPerProduct(best.members);
+	const members = best.members
+		.filter((result) => [...discountIdByProduct.values()].includes(result.discount._id))
+		.sort((a, b) => b.totalSaved - a.totalSaved);
+	return {
+		discount: members[0].discount,
+		discounts: members.map((result) => result.discount),
+		discountByProduct
+	};
+}
+
+/** On each product, the biggest percentage among the given discounts, and which one it is */
+function biggestPerProduct(results: DiscountSavings[]) {
+	const discountByProduct = new Map<string, number>();
+	const discountIdByProduct = new Map<string, string>();
+	for (const result of results) {
+		for (const [productId, percentage] of result.discountByProduct) {
+			if (percentage > (discountByProduct.get(productId) ?? 0)) {
+				discountByProduct.set(productId, percentage);
+				discountIdByProduct.set(productId, result.discount._id);
+			}
+		}
+	}
+	return { discountByProduct, discountIdByProduct };
 }
 
 /**

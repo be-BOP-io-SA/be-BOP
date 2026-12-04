@@ -69,14 +69,18 @@ export const actions = {
 
 		// The order's prices were snapshotted under the old method. A discount granted for paying
 		// one way must not be carried over to another, so refuse the swap rather than keep it.
-		if (order.appliedAutoDiscountId) {
-			const appliedDiscount = await collections.discounts.findOne({
-				_id: order.appliedAutoDiscountId
-			});
+		const appliedDiscountIds =
+			order.appliedAutoDiscountIds ??
+			(order.appliedAutoDiscountId ? [order.appliedAutoDiscountId] : []);
+		if (appliedDiscountIds.length) {
+			const appliedDiscounts = await collections.discounts
+				.find({ _id: { $in: appliedDiscountIds } })
+				.toArray();
 
 			if (
-				appliedDiscount?.paymentMethods?.length &&
-				!appliedDiscount.paymentMethods.includes(parsed.method)
+				appliedDiscounts.some(
+					(d) => d.paymentMethods?.length && !d.paymentMethods.includes(parsed.method)
+				)
 			) {
 				return fail(400, { discountTiedToPaymentMethod: true });
 			}

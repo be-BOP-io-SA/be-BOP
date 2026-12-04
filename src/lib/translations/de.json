@@ -712,7 +712,11 @@
 			"combinationProduct": "Produkt der Kombination {number}",
 			"addProductToCombination": "Produkt zur Kombination hinzufügen",
 			"addCombination": "Kombination hinzufügen",
-			"requiredTag": "Produkte mit diesem Tag (optional)"
+			"requiredTag": "Produkte mit diesem Tag (optional)",
+			"cumulativeTitle": "Kumulierbare Rabatte",
+			"cumulativeHint": "Rabatte derselben Kombination gelten zusammen statt nur des größten, jeder auf seine eigenen Produkte. Bei einem Produkt, das zwei davon betreffen, gilt der größte: -20 % und -30 % ergeben -30 %, nicht -50 %.",
+			"addCumulativeCombination": "Kombination hinzufügen",
+			"saveCumulative": "Kombinationen speichern"
 		},
 		"identity": {
 			"sellerIdentity": "Verkäuferidentität",
