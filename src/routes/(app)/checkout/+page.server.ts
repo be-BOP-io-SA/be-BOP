@@ -91,7 +91,8 @@ export async function load({ parent, locals }) {
 						$ifNull: [`$translations.${locals.language}.shortDescription`, '$shortDescription']
 					},
 					fullScreen: 1,
-					maintenanceDisplay: 1
+					maintenanceDisplay: 1,
+					displayRawContent: 1
 				}
 			}
 		),
@@ -111,7 +112,8 @@ export async function load({ parent, locals }) {
 						$ifNull: [`$translations.${locals.language}.shortDescription`, '$shortDescription']
 					},
 					fullScreen: 1,
-					maintenanceDisplay: 1
+					maintenanceDisplay: 1,
+					displayRawContent: 1
 				}
 			}
 		)
@@ -190,7 +192,8 @@ export async function load({ parent, locals }) {
 					desktopContent: cmsCheckoutTop.content,
 					employeeContent:
 						(cmsCheckoutTop?.hasEmployeeContent && cmsCheckoutTop.employeeContent) || undefined,
-					forceContentVersion
+					forceContentVersion,
+					forceUnsanitizedContent: cmsCheckoutTop.displayRawContent
 				},
 				locals
 			)
@@ -203,7 +206,8 @@ export async function load({ parent, locals }) {
 					employeeContent:
 						(cmsCheckoutBottom?.hasEmployeeContent && cmsCheckoutBottom.employeeContent) ||
 						undefined,
-					forceContentVersion
+					forceContentVersion,
+					forceUnsanitizedContent: cmsCheckoutBottom.displayRawContent
 				},
 				locals
 			)
