@@ -3,6 +3,7 @@ import { cmsFromContent } from '$lib/server/cms.js';
 import { error } from '@sveltejs/kit';
 import { CUSTOMER_ROLE_ID } from '$lib/types/User';
 import { omit } from '$lib/utils/omit';
+import { translatedText } from '$lib/server/translatedText';
 
 export async function load({ params, locals, url }) {
 	let cmsPage = await collections.cmsPages.findOne(
@@ -11,10 +12,8 @@ export async function load({ params, locals, url }) {
 		},
 		{
 			projection: {
-				content: { $ifNull: [`$translations.${locals.language}.content`, '$content'] },
-				employeeContent: {
-					$ifNull: [`$translations.${locals.language}.employeeContent`, '$employeeContent']
-				},
+				content: translatedText(locals.language, 'content'),
+				employeeContent: translatedText(locals.language, 'employeeContent'),
 				fullScreen: 1,
 				hasEmployeeContent: 1,
 				displayRawContent: 1,
@@ -22,9 +21,7 @@ export async function load({ params, locals, url }) {
 				hideFromSEO: 1,
 				maintenanceDisplay: 1,
 				metas: 1,
-				mobileContent: {
-					$ifNull: [`$translations.${locals.language}.mobileContent`, '$mobileContent']
-				},
+				mobileContent: translatedText(locals.language, 'mobileContent'),
 				shortDescription: {
 					$ifNull: [`$translations.${locals.language}.shortDescription`, '$shortDescription']
 				},
@@ -40,10 +37,8 @@ export async function load({ params, locals, url }) {
 			},
 			{
 				projection: {
-					content: { $ifNull: [`$translations.${locals.language}.content`, '$content'] },
-					mobileContent: {
-						$ifNull: [`$translations.${locals.language}.mobileContent`, '$mobileContent']
-					},
+					content: translatedText(locals.language, 'content'),
+					mobileContent: translatedText(locals.language, 'mobileContent'),
 					title: { $ifNull: [`$translations.${locals.language}.title`, '$title'] },
 					shortDescription: {
 						$ifNull: [`$translations.${locals.language}.shortDescription`, '$shortDescription']

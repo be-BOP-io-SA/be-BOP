@@ -48,6 +48,7 @@ import {
 	loadEnabledCheckoutFields,
 	toDisplayDTO
 } from '$lib/server/checkoutFields';
+import { translatedText } from '$lib/server/translatedText';
 
 export async function load({ parent, locals }) {
 	const parentData = await parent();
@@ -81,10 +82,8 @@ export async function load({ parent, locals }) {
 			},
 			{
 				projection: {
-					content: { $ifNull: [`$translations.${locals.language}.content`, '$content'] },
-					employeeContent: {
-						$ifNull: [`$translations.${locals.language}.employeeContent`, '$employeeContent']
-					},
+					content: translatedText(locals.language, 'content'),
+					employeeContent: translatedText(locals.language, 'employeeContent'),
 					hasEmployeeContent: 1,
 					title: { $ifNull: [`$translations.${locals.language}.title`, '$title'] },
 					shortDescription: {
@@ -102,10 +101,8 @@ export async function load({ parent, locals }) {
 			},
 			{
 				projection: {
-					content: { $ifNull: [`$translations.${locals.language}.content`, '$content'] },
-					employeeContent: {
-						$ifNull: [`$translations.${locals.language}.employeeContent`, '$employeeContent']
-					},
+					content: translatedText(locals.language, 'content'),
+					employeeContent: translatedText(locals.language, 'employeeContent'),
 					hasEmployeeContent: 1,
 					title: { $ifNull: [`$translations.${locals.language}.title`, '$title'] },
 					shortDescription: {

@@ -21,6 +21,7 @@ import type { Product } from '$lib/types/Product';
 import { CUSTOMER_ROLE_ID } from '$lib/types/User';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
+import { translatedText } from '$lib/server/translatedText';
 
 type SlugQty = { slug: string; quantity: number };
 type ProductBadge = {
@@ -262,10 +263,8 @@ export async function load({ parent, locals, url }) {
 			},
 			{
 				projection: {
-					content: { $ifNull: [`$translations.${locals.language}.content`, '$content'] },
-					employeeContent: {
-						$ifNull: [`$translations.${locals.language}.employeeContent`, '$employeeContent']
-					},
+					content: translatedText(locals.language, 'content'),
+					employeeContent: translatedText(locals.language, 'employeeContent'),
 					hasEmployeeContent: 1,
 					title: { $ifNull: [`$translations.${locals.language}.title`, '$title'] },
 					shortDescription: {
@@ -283,10 +282,8 @@ export async function load({ parent, locals, url }) {
 			},
 			{
 				projection: {
-					content: { $ifNull: [`$translations.${locals.language}.content`, '$content'] },
-					employeeContent: {
-						$ifNull: [`$translations.${locals.language}.employeeContent`, '$employeeContent']
-					},
+					content: translatedText(locals.language, 'content'),
+					employeeContent: translatedText(locals.language, 'employeeContent'),
 					hasEmployeeContent: 1,
 					title: { $ifNull: [`$translations.${locals.language}.title`, '$title'] },
 					shortDescription: {

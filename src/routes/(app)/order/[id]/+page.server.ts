@@ -17,6 +17,7 @@ import { paymentMethods, restrictToProducts } from '$lib/server/payment-methods.
 import { PAYMENT_RETURN_PARAM } from '$lib/types/Order.js';
 import type { OrderLabel } from '$lib/types/OrderLabel.js';
 import type { DigitalFile } from '$lib/types/DigitalFile.js';
+import { translatedText } from '$lib/server/translatedText';
 
 export async function load({ params, depends, locals, url }) {
 	depends(UrlDependency.Order);
@@ -43,10 +44,8 @@ export async function load({ params, depends, locals, url }) {
 			},
 			{
 				projection: {
-					content: { $ifNull: [`$translations.${locals.language}.content`, '$content'] },
-					employeeContent: {
-						$ifNull: [`$translations.${locals.language}.employeeContent`, '$employeeContent']
-					},
+					content: translatedText(locals.language, 'content'),
+					employeeContent: translatedText(locals.language, 'employeeContent'),
 					hasEmployeeContent: 1,
 					title: { $ifNull: [`$translations.${locals.language}.title`, '$title'] },
 					shortDescription: {
@@ -64,10 +63,8 @@ export async function load({ params, depends, locals, url }) {
 			},
 			{
 				projection: {
-					content: { $ifNull: [`$translations.${locals.language}.content`, '$content'] },
-					employeeContent: {
-						$ifNull: [`$translations.${locals.language}.employeeContent`, '$employeeContent']
-					},
+					content: translatedText(locals.language, 'content'),
+					employeeContent: translatedText(locals.language, 'employeeContent'),
 					hasEmployeeContent: 1,
 					title: { $ifNull: [`$translations.${locals.language}.title`, '$title'] },
 					shortDescription: {
