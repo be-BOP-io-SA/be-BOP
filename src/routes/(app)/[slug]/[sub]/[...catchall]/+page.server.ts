@@ -2,6 +2,7 @@ import { cmsFromContent } from '$lib/server/cms';
 import { collections } from '$lib/server/database';
 import { omit } from '$lib/utils/omit';
 import { error } from '@sveltejs/kit';
+import { translatedText } from '$lib/server/translatedText';
 
 export async function load({ locals }) {
 	const errorPage = await collections.cmsPages.findOne(
@@ -10,10 +11,8 @@ export async function load({ locals }) {
 		},
 		{
 			projection: {
-				content: { $ifNull: [`$translations.${locals.language}.content`, '$content'] },
-				mobileContent: {
-					$ifNull: [`$translations.${locals.language}.mobileContent`, '$mobileContent']
-				},
+				content: translatedText(locals.language, 'content'),
+				mobileContent: translatedText(locals.language, 'mobileContent'),
 				title: { $ifNull: [`$translations.${locals.language}.title`, '$title'] },
 				shortDescription: {
 					$ifNull: [`$translations.${locals.language}.shortDescription`, '$shortDescription']
