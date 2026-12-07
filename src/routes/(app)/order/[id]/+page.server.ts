@@ -53,7 +53,8 @@ export async function load({ params, depends, locals, url }) {
 						$ifNull: [`$translations.${locals.language}.shortDescription`, '$shortDescription']
 					},
 					fullScreen: 1,
-					maintenanceDisplay: 1
+					maintenanceDisplay: 1,
+					displayRawContent: 1
 				}
 			}
 		),
@@ -73,7 +74,8 @@ export async function load({ params, depends, locals, url }) {
 						$ifNull: [`$translations.${locals.language}.shortDescription`, '$shortDescription']
 					},
 					fullScreen: 1,
-					maintenanceDisplay: 1
+					maintenanceDisplay: 1,
+					displayRawContent: 1
 				}
 			}
 		)
@@ -131,7 +133,8 @@ export async function load({ params, depends, locals, url }) {
 					desktopContent: cmsOrderTop.content,
 					employeeContent:
 						(cmsOrderTop.hasEmployeeContent && cmsOrderTop.employeeContent) || undefined,
-					forceContentVersion
+					forceContentVersion,
+					forceUnsanitizedContent: cmsOrderTop.displayRawContent
 				},
 				locals
 			)
@@ -143,7 +146,8 @@ export async function load({ params, depends, locals, url }) {
 					desktopContent: cmsOrderBottom.content,
 					employeeContent:
 						(cmsOrderBottom.hasEmployeeContent && cmsOrderBottom.employeeContent) || undefined,
-					forceContentVersion
+					forceContentVersion,
+					forceUnsanitizedContent: cmsOrderBottom.displayRawContent
 				},
 				locals
 			)
