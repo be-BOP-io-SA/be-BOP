@@ -30,6 +30,7 @@ import {
 	selectBestDiscount,
 	webChannelForUser
 } from '$lib/server/discount';
+import { translatedText } from '$lib/server/translatedText';
 
 /**
  * Per-entry merge of a per-language link override with the main config. The translation page
@@ -310,7 +311,7 @@ export async function load(params) {
 			},
 			{
 				projection: {
-					content: { $ifNull: [`$translations.${locals.language}.content`, '$content'] },
+					content: translatedText(locals.language, 'content'),
 					title: { $ifNull: [`$translations.${locals.language}.title`, '$title'] },
 					shortDescription: {
 						$ifNull: [`$translations.${locals.language}.shortDescription`, '$shortDescription']
