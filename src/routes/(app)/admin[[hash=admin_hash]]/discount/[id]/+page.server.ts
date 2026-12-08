@@ -119,7 +119,8 @@ export const actions = {
 			'billingCountry',
 			'contactAddresses',
 			'requiredTagIds',
-			'productCombinations'
+			'productCombinations',
+			'maxQuantityPerAccount'
 		] as const;
 		const conditionFieldsToUnset: Partial<Record<(typeof OPTIONAL_CONDITION_KEYS)[number], ''>> =
 			conditionFields

@@ -8,6 +8,7 @@ import { ORIGIN } from '$lib/server/env-config';
 import type { PosPaymentSubtype } from '$lib/types/PosPaymentSubtype';
 import { CURRENCIES, FRACTION_DIGITS_PER_CURRENCY } from '$lib/types/Currency';
 import type { SubscriptionDuration } from '$lib/types/SubscriptionDuration';
+import type { PersonalInfo } from '$lib/types/PersonalInfo';
 import {
 	DEFAULT_CMS_PAGES,
 	buildDefaultCmsPageFields,
@@ -15,7 +16,11 @@ import {
 } from '$lib/server/defaultCmsPages';
 import { isPublicZeroCriteriaDiscount, publicDiscountPriceSnapshot } from './discount';
 import { defaultLanguageText } from './i18n-defaults';
-import { languages, type LanguageKey } from '$lib/translations';
+import { languages, locales, type LanguageKey } from '$lib/translations';
+import {
+	LEGACY_CONSENT_OPTIN_IDS,
+	type ConsentOptinTranslatableFields
+} from '$lib/types/ConsentOptin';
 
 // An upsert rather than find-then-insert: every instance seeds at start-up, and two starting
 // together on an empty database would otherwise both insert and one would hit a duplicate key.
@@ -58,6 +63,42 @@ export async function ensureDefaultSearchlist(session?: ClientSession): Promise<
 		},
 		{ session, upsert: true }
 	);
+}
+
+/**
+ * The two opt-ins every shop offered before opt-ins became editable, seeded first in the list and
+ * enabled. An upsert on a fixed id: run at every start, it creates them once and never recreates
+ * one an employee deleted, since a deleted opt-in stays in the collection.
+ */
+export async function ensureDefaultConsentOptins(session?: ClientSession): Promise<void> {
+	const legacy = [
+		{ _id: LEGACY_CONSENT_OPTIN_IDS.seller, key: 'newsletter.allowSellerContact', sortOrder: 0 },
+		{ _id: LEGACY_CONSENT_OPTIN_IDS.partner, key: 'newsletter.allowPartnerContact', sortOrder: 1 }
+	];
+	const now = new Date();
+	for (const optin of legacy) {
+		const translations: Partial<Record<LanguageKey, ConsentOptinTranslatableFields>> = {};
+		// Every language gets its translation, English included: the label shown is then the one
+		// written for that language, whatever the label an employee gives the opt-in.
+		for (const locale of locales) {
+			translations[locale] = { label: defaultLanguageText(locale, optin.key) };
+		}
+		await collections.consentOptins.updateOne(
+			{ _id: optin._id },
+			{
+				$setOnInsert: {
+					label: defaultLanguageText('en', optin.key),
+					enabled: true,
+					sortOrder: optin.sortOrder,
+					translations,
+					versions: [{ label: defaultLanguageText('en', optin.key), translations, savedAt: now }],
+					createdAt: now,
+					updatedAt: now
+				}
+			},
+			{ session, upsert: true }
+		);
+	}
 }
 
 export async function ensureSearchSearchlist(session?: ClientSession): Promise<void> {
@@ -1094,8 +1135,111 @@ export const migrations = [
 				}
 			);
 		}
+	},
+	{
+		_id: new ObjectId('6b35c2a0e92e590e85af2834'),
+		name: 'Gather customer opt-in answers into one consent record per address (issue #2834)',
+		// One transaction over every customer file outlives MongoDB's 60-second limit on a large shop,
+		// and then fails at every start without ever getting through: the files go in batches, each
+		// committed on its own. A run cut short starts over, which rewrites the same answers.
+		batched: true,
+		run: async () => {
+			// Oldest first: for an address several files hold, the most recent answer is written last
+			// and wins, a withdrawal included. Answers are never added up across files.
+			const files = collections.personalInfo
+				.find(
+					{ newsletter: { $exists: true } },
+					{ projection: { email: 1, npub: 1, user: 1, newsletter: 1 } }
+				)
+				.sort({ updatedAt: 1, _id: 1 });
+			let batch: PersonalInfo[] = [];
+			for await (const file of files) {
+				batch.push(file);
+				if (batch.length === CONSENT_MIGRATION_BATCH_SIZE) {
+					await migrateConsentAnswers(batch);
+					batch = [];
+				}
+			}
+			if (batch.length) {
+				await migrateConsentAnswers(batch);
+			}
+		}
 	}
 ];
+
+const CONSENT_MIGRATION_BATCH_SIZE = 1000;
+const LEGACY_OPTIN_IDS: string[] = [
+	LEGACY_CONSENT_OPTIN_IDS.seller,
+	LEGACY_CONSENT_OPTIN_IDS.partner
+];
+
+/**
+ * Writes the newsletter answers of a batch of customer files to the consent records, in one
+ * transaction. A file holding both an e-mail and an npub gives a record carrying both: the
+ * customer finds it whichever way they sign in, and their first save keeps one address. A
+ * customer who signed in with Google, Facebook & co holds their address among the secondary ones.
+ */
+async function migrateConsentAnswers(files: PersonalInfo[]): Promise<void> {
+	await withTransaction(async (session) => {
+		for (const file of files) {
+			const email = file.email || file.user?.email || file.user?.secondaryEmails?.[0];
+			const npub = file.npub || file.user?.npub;
+			if (!email && !npub) {
+				continue;
+			}
+			const optinIds: string[] = [
+				...(file.newsletter?.seller ? [LEGACY_CONSENT_OPTIN_IDS.seller] : []),
+				...(file.newsletter?.partner ? [LEGACY_CONSENT_OPTIN_IDS.partner] : [])
+			];
+			const existing =
+				(email && (await collections.consentRecords.findOne({ email }, { session }))) ||
+				(npub && (await collections.consentRecords.findOne({ npub }, { session }))) ||
+				null;
+			const now = new Date();
+			if (existing) {
+				const npubFree =
+					npub &&
+					!existing.npub &&
+					!(await collections.consentRecords.findOne({ npub }, { session }));
+				// This file is more recent than the one that wrote the record: its answer replaces the
+				// historical opt-ins, and any other opt-in the record holds is kept.
+				const withdrawn = LEGACY_OPTIN_IDS.filter(
+					(id) => !optinIds.includes(id) && existing.acceptedAt?.[id]
+				);
+				await collections.consentRecords.updateOne(
+					{ _id: existing._id },
+					{
+						$set: {
+							optinIds: [
+								...existing.optinIds.filter((id) => !LEGACY_OPTIN_IDS.includes(id)),
+								...optinIds
+							],
+							...(email && !existing.email && { email }),
+							...(npubFree && { npub }),
+							updatedAt: now
+						},
+						...(withdrawn.length > 0 && {
+							$unset: Object.fromEntries(withdrawn.map((id) => [`acceptedAt.${id}`, '']))
+						})
+					},
+					{ session }
+				);
+			} else if (optinIds.length) {
+				await collections.consentRecords.insertOne(
+					{
+						_id: new ObjectId(),
+						...(email && { email }),
+						...(npub && { npub }),
+						optinIds,
+						createdAt: now,
+						updatedAt: now
+					},
+					{ session }
+				);
+			}
+		}
+	});
+}
 
 /**
  * Migrations cannot import runtimeConfig: runtime-config.ts imports runMigrations, which
@@ -1125,6 +1269,7 @@ export async function runMigrations() {
 	 */
 	await ensureDefaultSearchlist();
 	await ensureSearchSearchlist();
+	await ensureDefaultConsentOptins();
 
 	const lock = await Lock.tryAcquire('migrations');
 	if (!lock) {
@@ -1155,6 +1300,19 @@ export async function runMigrations() {
 
 		for (const migration of migrationsToRun) {
 			console.log('running migration', migration.name);
+			if ('batched' in migration && migration.batched) {
+				// It commits its own batches: recorded once the last one is done, so that a run cut
+				// short starts over at the next start.
+				await migration.run();
+				await collections.migrations.insertOne({
+					_id: migration._id,
+					name: migration.name,
+					createdAt: new Date(),
+					updatedAt: new Date()
+				});
+				console.log('done');
+				continue;
+			}
 			await withTransaction(async (session) => {
 				await collections.migrations.insertOne(
 					{

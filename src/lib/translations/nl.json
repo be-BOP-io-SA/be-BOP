@@ -372,7 +372,8 @@
 				"galleries": "Galerijen",
 				"schedules": "Schema's",
 				"leaderboards": "Scoreborden",
-				"searchlists": "Zoeklijsten"
+				"searchlists": "Zoeklijsten",
+				"consent": "Toestemmingen"
 			},
 			"closeMenu": "Menu sluiten",
 			"brandHome": "Admin",
@@ -712,7 +713,14 @@
 			"combinationProduct": "Product van combinatie {number}",
 			"addProductToCombination": "Product toevoegen aan combinatie",
 			"addCombination": "Combinatie toevoegen",
-			"requiredTag": "Producten met deze tag (optioneel)"
+			"requiredTag": "Producten met deze tag (optioneel)",
+			"restrictQuantityPerAccount": "Korting beperken tot een maximale hoeveelheid product per account",
+			"maxQuantityPerAccount": "Maximale hoeveelheid van elk product per account",
+			"maxQuantityPerAccountHint": "Eenheden daarboven worden tegen de volle prijs berekend, in deze bestelling en in de volgende van het account. Een bezoeker die niet is ingelogd krijgt deze korting niet. Aan de kassa telt de lopende bestelling.",
+			"cumulativeTitle": "Cumuleerbare kortingen",
+			"cumulativeHint": "Kortingen uit dezelfde combinatie gelden samen in plaats van alleen de grootste, elk op de eigen producten. Op een product dat twee ervan raken, blijft de grootste: -20% en -30% geven -30%, niet -50%.",
+			"addCumulativeCombination": "Combinatie toevoegen",
+			"saveCumulative": "Combinaties opslaan"
 		},
 		"identity": {
 			"sellerIdentity": "Identiteit van de verkoper",
@@ -1114,7 +1122,7 @@
 			"removePopinProductPrice": "Productprijs in de pop-in verwijderen bij toevoegen aan winkelwagen",
 			"checkout": "Afrekenen",
 			"showCheckoutButtonOnProductPage": "\"Afrekenen\"-knop tonen op de productpagina",
-			"displayNewsletterCommercialProspection": "Nieuwsbrief- + commerciële-prospectie-optie tonen (standaard uitgeschakeld)",
+			"displayNewsletterCommercialProspection": "Opt-ins voor klantbenadering weergeven",
 			"requestIpCollectionOnDeliverylessOrder": "IP-verzameling aanvragen bij bestellingen zonder bezorging",
 			"mandatoryBillingAddress": "Verplicht factuuradres",
 			"onlyAllowNonBusinessCustomers": "Alleen particuliere klanten toestaan (geen zakelijke facturatieoptie)",
@@ -1774,7 +1782,24 @@
 			"phasePriceHint": "Gratis proefperiode = 0. Valuta overgenomen van het product.",
 			"phaseReminderBeforeEnd": "Herinnering vóór einde",
 			"phaseReminderHint": "0 = geen herinnering",
-			"addPhase": "Fase toevoegen"
+			"addPhase": "Fase toevoegen",
+			"saleLocks": {
+				"maxPerPerson": "Maximale hoeveelheid per persoon",
+				"noLimit": "Geen limiet",
+				"maxPerPersonHint": "Geteld over alle bestellingen van de klant, niet per bestelling. Laat leeg voor geen limiet. Bestellingen die op betaling wachten tellen mee, en het invullen vereist dat de klant is aangemeld.",
+				"subscriptionMax": "Maximale hoeveelheid per persoon: {max}. Een abonnement is beperkt tot één per persoon en per product.",
+				"whoCanOrder": "Wie kan bestellen",
+				"requiresAuthentication": "De klant moet aangemeld zijn om dit product te bestellen",
+				"authForcedByCap": "Verplicht en vergrendeld, omdat „{field}” is ingevuld in {section}. Maak dat veld leeg om deze optie te ontgrendelen.",
+				"restrict": "Beperken wie dit product kan bestellen",
+				"restrictHint": "Iedereen die overeenkomt met minstens één van de bronnen hieronder kan het product bestellen. Alle anderen zien de productpagina, met de knoppen om te bestellen en toe te voegen aan de winkelwagen uitgeschakeld. Als alle bronnen leeg zijn, kan niemand het product bestellen.",
+				"emails": "Toegestane e-mailadressen",
+				"emailsPlaceholder": "Eén e-mailadres per regel",
+				"npubs": "Toegestane npubs",
+				"npubsPlaceholder": "Eén npub per regel",
+				"subscribers": "De actieve abonnees toestaan van",
+				"employees": "Alle medewerkers toestaan, ongeacht hun rol"
+			}
 		},
 		"specification": {
 			"addSpecification": "Specificatie toevoegen",
@@ -2098,6 +2123,45 @@
 			"notConfigured": "niet geconfigureerd",
 			"priority": "Prioriteit",
 			"systemPriority": "Systeemprioriteit"
+		},
+		"consentOptins": {
+			"manageLink": "Opt-ins voor klantbenadering beheren",
+			"title": "Opt-ins voor klantbenadering",
+			"description": "Opt-ins die klanten op de afreken- en identiteitspagina in deze volgorde worden aangeboden, wanneer \"Opt-ins voor klantbenadering weergeven\" is aangevinkt onder Instellingen > Algemeen. Alleen ingeschakelde opt-ins worden getoond, en een klant gaat alleen akkoord door de opt-in aan te vinken.",
+			"empty": "Nog geen opt-in.",
+			"disabledBadge": "Uitgeschakeld",
+			"translations": "Vertalingen",
+			"edit": "Bewerken",
+			"deleteConfirm": "Opt-in \"{label}\" verwijderen? Klanten die akkoord gingen, blijven in de toestemmingsexport staan.",
+			"createNew": "Opt-in toevoegen",
+			"saveSortOrder": "Volgorde opslaan",
+			"editTitle": "Opt-in bewerken: {label}",
+			"labelField": "Label",
+			"labelHint": "Wordt getoond in elke taal zonder vertaling. Vertaal het via de link Vertalingen.",
+			"enabledCheckbox": "Ingeschakeld (zichtbaar voor klanten)",
+			"createButton": "Aanmaken",
+			"cancel": "Annuleren",
+			"operationSuccess": "Opgeslagen.",
+			"backToList": "Terug naar de opt-ins",
+			"translationsTitle": "Vertalingen: {label}"
+		},
+		"consent": {
+			"title": "Toestemmingen",
+			"description": "Klanten die akkoord gingen met de gekozen opt-in.",
+			"optinSelect": "Opt-in",
+			"deletedSuffix": "(verwijderd)",
+			"email": "E-mail",
+			"npub": "npub",
+			"updatedAt": "Laatste update",
+			"acceptedAt": "Geaccepteerd op",
+			"empty": "Geen enkele klant ging akkoord met deze opt-in.",
+			"exportCsv": "Exporteren als CSV",
+			"copyBcc": "E-maillijst kopiëren voor het Bcc-veld",
+			"copied": "Gekopieerd",
+			"count": "Klanten: {count}",
+			"optinsTab": "Opt-ins",
+			"exportTab": "Export",
+			"disabledSuffix": "(uitgeschakeld)"
 		}
 	},
 	"ageWarning": {
@@ -2188,7 +2252,10 @@
 			"VARIATION_INVALID": "Kies een van de opties die voor dit product worden aangeboden.",
 			"MAX_PER_ORDER": "U kunt maximaal {max} exemplaren van dit product bestellen.",
 			"INVALID_QUANTITY": "Voer een geldige hoeveelheid in.",
-			"INVALID_PRICE": "Voer een geldige prijs in."
+			"INVALID_PRICE": "Voer een geldige prijs in.",
+			"LOGIN_REQUIRED": "U moet <a href='/login' target='_blank' rel='noopener' class='underline'>ingelogd</a> zijn om dit product te bestellen.",
+			"NOT_WHITELISTED": "Dit product is voorbehouden aan bepaalde klanten.",
+			"MAX_PER_USER": "U hebt het maximum bereikt dat u van dit product kunt bestellen."
 		}
 	},
 	"cartFromUrl": {
@@ -2630,7 +2697,7 @@
 		},
 		"session": {
 			"email": "E-mail: {email}",
-			"identityPrefill": "U kunt uw postadres en uw contactadres vooraf invullen. \nAls u een bestelling plaatst, zijn deze gegevens vooraf ingevuld. \nAls u later besluit een account aan te maken, worden deze gegevens bewaard voor toekomstige bestellingen.",
+			"identityPrefill": "U kunt uw postadres vooraf invullen en kiezen welke benaderingen u accepteert. Als u een bestelling plaatst, worden deze gegevens vooraf ingevuld.",
 			"npub": "Npub: {npub}",
 			"title": "Sessie",
 			"userId": "Gebruikers-ID: {userId}"
@@ -3331,5 +3398,8 @@
 			},
 			"emptyContent": "<p>Deze pagina is leeg. Bewerk deze om uw inhoud toe te voegen.</p>"
 		}
+	},
+	"saleLock": {
+		"login": "Inloggen"
 	}
 }
