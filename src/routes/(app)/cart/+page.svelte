@@ -2,6 +2,7 @@
 	import { applyAction, enhance } from '$app/forms';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/stores';
+	import CartErrorText from '$lib/components/CartErrorText.svelte';
 	import CartFromUrlPopup from '$lib/components/CartFromUrlPopup.svelte';
 	import CartQuantity from '$lib/components/CartQuantity.svelte';
 	import Picture from '$lib/components/Picture.svelte';
@@ -50,9 +51,7 @@
 
 	// A quantity the cart refused leaves the cart unchanged, so the banner has nothing to show:
 	// the reason comes back on the URL and is spelled out here.
-	$: if (data.refusedLock) {
-		errorMessage = t(cartErrorKey(data.refusedLock));
-	}
+	$: refusedLockKey = data.refusedLock ? cartErrorKey(data.refusedLock) : '';
 	$: isDigital = items.every((item) => !item.product.shipping);
 	$: physicalCartCanBeOrdered =
 		!!data.physicalCartMinAmount && !isDigital && priceInfo
@@ -174,7 +173,7 @@
 				{#each data.saleLocks as { locks, name }}
 					{#each locks as lock}
 						<p class="text-red-500">
-							{name} — {t(cartErrorKey(lock.code), lock.params ?? {})}
+							{name} — <CartErrorText key={cartErrorKey(lock.code)} params={lock.params ?? {}} />
 						</p>
 					{/each}
 				{/each}
@@ -190,6 +189,8 @@
 		{/if}
 		{#if errorMessage && !errorProductId}
 			<p class="text-red-500">{errorMessage}</p>
+		{:else if refusedLockKey && !errorProductId}
+			<p class="text-red-500"><CartErrorText key={refusedLockKey} /></p>
 		{/if}
 
 		{#if items.length && priceInfo}

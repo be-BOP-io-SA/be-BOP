@@ -2253,7 +2253,7 @@
 			"MAX_PER_ORDER": "Puoi ordinare al massimo {max} esemplari di questo prodotto.",
 			"INVALID_QUANTITY": "Inserisci una quantità valida.",
 			"INVALID_PRICE": "Inserisci un prezzo valido.",
-			"LOGIN_REQUIRED": "Devi accedere per ordinare questo prodotto.",
+			"LOGIN_REQUIRED": "Devi <a href='/login' target='_blank' rel='noopener' class='underline'>accedere</a> per ordinare questo prodotto.",
 			"NOT_WHITELISTED": "Questo prodotto è riservato a determinati clienti.",
 			"MAX_PER_USER": "Hai raggiunto il massimo ordinabile per questo prodotto."
 		}
