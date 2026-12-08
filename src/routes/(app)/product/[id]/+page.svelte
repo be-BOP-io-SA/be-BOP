@@ -34,6 +34,7 @@
 	} from 'date-fns';
 	import { useI18n } from '$lib/i18n';
 	import { cartErrorKey } from '$lib/cartErrorKey';
+	import CartErrorText from '$lib/components/CartErrorText.svelte';
 	import CmsDesign from '$lib/components/CmsDesign.svelte';
 	import {
 		FRACTION_DIGITS_PER_CURRENCY,
@@ -74,6 +75,9 @@
 	let quantity = 1;
 	let loading = false;
 	let errorMessage = '';
+	/** A refusal the cart explains in the customer's language, rather than `errorMessage` */
+	let errorKey = '';
+	let errorParams: Record<string, string | number> = {};
 	let currentTime = Date.now();
 	const is24HourSlotInit = data.product.bookingSpec?.slotMinutes === FULL_DAY_MINUTES;
 
@@ -967,6 +971,7 @@
 							}
 							loading = true;
 							errorMessage = '';
+							errorKey = '';
 							return async ({ result }) => {
 								loading = false;
 
@@ -974,7 +979,12 @@
 									const code = result.error.code;
 									const params = result.error.params ?? {};
 									const key = code ? cartErrorKey(code) : undefined;
-									errorMessage = key && te(key) ? t(key, params) : result.error.message;
+									if (key && te(key)) {
+										errorKey = key;
+										errorParams = params;
+									} else {
+										errorMessage = result.error.message;
+									}
 									return;
 								}
 
@@ -1237,7 +1247,9 @@
 									</label>
 								{/if}
 							{/if}
-							{#if errorMessage}
+							{#if errorKey}
+								<p class="text-red-500"><CartErrorText key={errorKey} params={errorParams} /></p>
+							{:else if errorMessage}
 								<p class="text-red-500">{errorMessage}</p>
 							{/if}
 							{#if data.product.hasSellDisclaimer && data.product.sellDisclaimer && amountAvailable > 0 && !(data.cartMaxSeparateItems && data.cart.items.length === data.cartMaxSeparateItems)}
@@ -1257,7 +1269,9 @@
 							{/if}
 							{#if data.saleLocks?.length}
 								{#each data.saleLocks as lock}
-									<p class="text-red-500">{t(cartErrorKey(lock.code), lock.params ?? {})}</p>
+									<p class="text-red-500">
+										<CartErrorText key={cartErrorKey(lock.code)} params={lock.params ?? {}} />
+									</p>
 								{/each}
 								<button class="btn body-cta body-mainCTA" disabled>
 									{t(`product.cta.${verb}`)}

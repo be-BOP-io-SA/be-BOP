@@ -2206,7 +2206,7 @@
 			"MAX_PER_ORDER": "You can only order {max} of this product.",
 			"INVALID_QUANTITY": "Enter a valid quantity.",
 			"INVALID_PRICE": "Enter a valid price.",
-			"LOGIN_REQUIRED": "You need to be logged in to order this product.",
+			"LOGIN_REQUIRED": "You need to be <a href='/login' target='_blank' rel='noopener' class='underline'>logged in</a> to order this product.",
 			"NOT_WHITELISTED": "This product is reserved for selected customers.",
 			"MAX_PER_USER": "You have reached the maximum you can order for this product."
 		}

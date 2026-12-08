@@ -2206,7 +2206,7 @@
 			"MAX_PER_ORDER": "U kunt maximaal {max} exemplaren van dit product bestellen.",
 			"INVALID_QUANTITY": "Voer een geldige hoeveelheid in.",
 			"INVALID_PRICE": "Voer een geldige prijs in.",
-			"LOGIN_REQUIRED": "U moet ingelogd zijn om dit product te bestellen.",
+			"LOGIN_REQUIRED": "U moet <a href='/login' target='_blank' rel='noopener' class='underline'>ingelogd</a> zijn om dit product te bestellen.",
 			"NOT_WHITELISTED": "Dit product is voorbehouden aan bepaalde klanten.",
 			"MAX_PER_USER": "U hebt het maximum bereikt dat u van dit product kunt bestellen."
 		}
