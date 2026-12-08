@@ -10,7 +10,7 @@
 	import { applyAction, enhance } from '$app/forms';
 	import IconInfo from '$lib/components/icons/IconInfo.svelte';
 	import { productAddedToCart } from '$lib/stores/productAddedToCart';
-	import { invalidate } from '$app/navigation';
+	import { invalidate, invalidateAll } from '$app/navigation';
 	import { UrlDependency } from '$lib/types/UrlDependency';
 	import {
 		DEFAULT_MAX_QUANTITY_PER_ORDER,
@@ -33,6 +33,8 @@
 		subMinutes
 	} from 'date-fns';
 	import { useI18n } from '$lib/i18n';
+	import { cartErrorKey } from '$lib/cartErrorKey';
+	import CartErrorText from '$lib/components/CartErrorText.svelte';
 	import CmsDesign from '$lib/components/CmsDesign.svelte';
 	import {
 		FRACTION_DIGITS_PER_CURRENCY,
@@ -73,6 +75,9 @@
 	let quantity = 1;
 	let loading = false;
 	let errorMessage = '';
+	/** A refusal the cart explains in the customer's language, rather than `errorMessage` */
+	let errorKey = '';
+	let errorParams: Record<string, string | number> = {};
 	let currentTime = Date.now();
 	const is24HourSlotInit = data.product.bookingSpec?.slotMinutes === FULL_DAY_MINUTES;
 
@@ -219,10 +224,27 @@
 
 	$: isPreorder = isPreorderFn(data.product.availableDate, data.product.preorder);
 
+	// The server answers every reason the product cannot be added — login, whitelist, per-person
+	// cap, per-order cap, stock — in one list. The page states that list; it no longer holds a
+	// second copy of any of those rules.
+	$: quantityAlreadyInCart = data.cart.items
+		.filter((item) => item.product._id === data.product._id)
+		.reduce((total, item) => total + item.quantity, 0);
+	// The stock is the one this product draws on, maybe another product's: every cart line drawing
+	// on it counts against it, not only this product's lines.
+	const stockOf = (product: { _id: string; stockReference?: { productId: string } }) =>
+		product.stockReference?.productId || product._id;
+	$: quantityOfStockInCart = data.cart.items
+		.filter((item) => stockOf(item.product) === stockOf(data.product))
+		.reduce((total, item) => total + item.quantity, 0);
+
 	$: amountAvailable = Math.max(
 		Math.min(
-			data.product.stock?.available ?? Infinity,
-			data.product.maxQuantityPerOrder || DEFAULT_MAX_QUANTITY_PER_ORDER
+			(data.availableToVisitor ?? Infinity) - quantityOfStockInCart,
+			(data.product.maxQuantityPerOrder || DEFAULT_MAX_QUANTITY_PER_ORDER) - quantityAlreadyInCart,
+			// What this person may still take. Offering more than this made the picker propose a
+			// quantity the cart was bound to refuse.
+			(data.maxPerUserRemaining ?? Infinity) - quantityAlreadyInCart
 		),
 		0
 	);
@@ -949,16 +971,29 @@
 							}
 							loading = true;
 							errorMessage = '';
+							errorKey = '';
 							return async ({ result }) => {
 								loading = false;
 
 								if (result.type === 'error') {
 									const code = result.error.code;
 									const params = result.error.params ?? {};
-									errorMessage =
-										code && te(`cart.error.${code}`)
-											? t(`cart.error.${code}`, params)
-											: result.error.message;
+									const key = code ? cartErrorKey(code) : undefined;
+									if (key && te(key)) {
+										errorKey = key;
+										errorParams = params;
+									} else {
+										errorMessage = result.error.message;
+									}
+									return;
+								}
+
+								// A sale lock comes back as a typed failure. Reloading is enough to state it: the
+								// page asks the evaluator on every load, so the reason appears and the button
+								// greys out on its own. What matters here is not announcing a product that never
+								// entered the cart.
+								if (result.type === 'failure') {
+									await invalidateAll();
 									return;
 								}
 
@@ -1212,7 +1247,9 @@
 									</label>
 								{/if}
 							{/if}
-							{#if errorMessage}
+							{#if errorKey}
+								<p class="text-red-500"><CartErrorText key={errorKey} params={errorParams} /></p>
+							{:else if errorMessage}
 								<p class="text-red-500">{errorMessage}</p>
 							{/if}
 							{#if data.product.hasSellDisclaimer && data.product.sellDisclaimer && amountAvailable > 0 && !(data.cartMaxSeparateItems && data.cart.items.length === data.cartMaxSeparateItems)}
@@ -1230,7 +1267,26 @@
 									{t('ageWarning.agreement')}
 								</label>
 							{/if}
-							{#if amountAvailable === 0}
+							{#if data.saleLocks?.length}
+								{#each data.saleLocks as lock}
+									<p class="text-red-500">
+										<CartErrorText key={cartErrorKey(lock.code)} params={lock.params ?? {}} />
+									</p>
+								{/each}
+								<button class="btn body-cta body-mainCTA" disabled>
+									{t(`product.cta.${verb}`)}
+								</button>
+								{#if data.saleLocks.some((lock) => lock.code === 'LOGIN_REQUIRED')}
+									<a
+										href="/login"
+										target="_blank"
+										rel="noopener"
+										class="btn body-cta body-secondaryCTA text-center"
+									>
+										{t('saleLock.login')}
+									</a>
+								{/if}
+							{:else if amountAvailable === 0}
 								<p class="text-red-500">
 									<span class="font-bold">{t('product.outOfStock')}</span>
 									<br />

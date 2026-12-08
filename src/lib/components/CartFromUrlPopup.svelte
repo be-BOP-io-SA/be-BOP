@@ -2,6 +2,7 @@
 	import { useI18n } from '$lib/i18n';
 	import IconCross from '$lib/components/icons/IconCross.svelte';
 	import Picture from '$lib/components/Picture.svelte';
+	import CartErrorText from '$lib/components/CartErrorText.svelte';
 	import type { Picture as PictureType } from '$lib/types/Picture';
 
 	type ProductBadge = {
@@ -188,7 +189,9 @@
 						{:else}
 							<span class="flex-grow truncate font-mono">{err.slug}</span>
 						{/if}
-						<span class="text-red-700 whitespace-nowrap">{t(err.key, err.params)}</span>
+						<span class="text-red-700 whitespace-nowrap"
+							><CartErrorText key={err.key} params={err.params} /></span
+						>
 					</div>
 				{/each}
 			</div>
