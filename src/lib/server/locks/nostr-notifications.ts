@@ -1,6 +1,7 @@
 import type { ChangeStream, ChangeStreamDocument } from 'mongodb';
 import { Lock } from '../lock';
 import { processClosed } from '../process';
+import { ignoreUnhandledRejectionsOnce } from '../unhandled-rejection';
 import type { NostRNotification } from '$lib/types/NostRNotifications';
 import {
 	getNostrKeys,
@@ -309,6 +310,4 @@ async function handleNostrNotification(nostrNotification: NostRNotification): Pr
 
 maintainLock().catch(console.error);
 
-process.on('unhandledRejection', () => {
-	// Happens because nostr-relaypool doesn't handle websocket upgrade errors for example
-});
+ignoreUnhandledRejectionsOnce();
