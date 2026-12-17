@@ -6,8 +6,10 @@
 	import IconPaypal from '$lib/components/icons/IconPaypal.svelte';
 	import { useI18n } from '$lib/i18n';
 	import IconLightning from './IconLightning.svelte';
+
+	export let data;
+
 	const { t } = useI18n();
-	let paymentMethod = 'lightning';
 </script>
 
 <div class="mx-auto max-w-7xl p-2">
@@ -24,37 +26,24 @@
 		</h1>
 
 		<form method="post" class="w-full flex flex-col gap-4">
-			<input type="hidden" name="paymentMethod" bind:value={paymentMethod} />
-			<button
-				on:click={() => (paymentMethod = 'card')}
-				class="w-full px-6 py-4 bg-gray-100 border border-gray-400 rounded-lg text-xl flex items-center justify-center gap-4 shadow-sm hover:bg-gray-200 transition-colors duration-200"
-			>
-				<IconCreditCard />
-				{t('checkout.paymentMethod.card')}
-			</button>
-
-			<button
-				on:click={() => (paymentMethod = 'paypal')}
-				class="w-full px-6 py-4 bg-gray-100 border border-gray-400 rounded-lg text-xl flex items-center justify-center gap-4 shadow-sm hover:bg-gray-200 transition-colors duration-200"
-				><IconPaypal />
-				<span>{t('checkout.paymentMethod.paypal')}</span>
-			</button>
-
-			<button
-				on:click={() => (paymentMethod = 'bitcoin')}
-				class="w-full px-6 py-4 bg-gray-100 border border-gray-400 rounded-lg text-xl flex items-center justify-center gap-2 shadow-sm hover:bg-gray-200 transition-colors duration-200"
-			>
-				<IconBitcoinOrange />
-				<span>{t('checkout.paymentMethod.bitcoin')}</span>
-			</button>
-
-			<button
-				on:click={() => (paymentMethod = 'lightning')}
-				class="w-full px-6 py-4 bg-gray-100 border border-gray-400 rounded-lg text-xl flex items-center justify-center gap-2 shadow-sm hover:bg-gray-200 transition-colors duration-200"
-			>
-				<IconLightning />
-				<span>{t('checkout.paymentMethod.lightning')}</span>
-			</button>
+			{#each data.paymentMethods as method}
+				<button
+					name="paymentMethod"
+					value={method}
+					class="w-full px-6 py-4 bg-gray-100 border border-gray-400 rounded-lg text-xl flex items-center justify-center gap-4 shadow-sm hover:bg-gray-200 transition-colors duration-200"
+				>
+					{#if method === 'card'}
+						<IconCreditCard />
+					{:else if method === 'paypal'}
+						<IconPaypal />
+					{:else if method === 'bitcoin'}
+						<IconBitcoinOrange />
+					{:else}
+						<IconLightning />
+					{/if}
+					<span>{t(`checkout.paymentMethod.${method}`)}</span>
+				</button>
+			{/each}
 		</form>
 	</div>
 
