@@ -11,6 +11,13 @@ const SERVER = 'https://shop.example';
  * longer does. Each line is a change somebody decided: nothing else may move.
  */
 const ADDED: Array<RegExp | string> = [
+	// The LNURL-withdraw the shop pays from its node, with its own tag and its own `withdraw:write`
+	// right, which the list of rights the keys can be granted now names.
+	/^paths\.\/api\/v1\/withdrawals\.post\./,
+	/^tags\[5\]\./,
+	/^components\.securitySchemes\.(BearerAuth|ApiKeyAuth)\.description = /,
+	// Every error answer can now carry the code of a withdraw the node cannot pay.
+	/\.error\.properties\.code\.enum\[\d+\] = "WITHDRAW_UNAVAILABLE"$/,
 	// A read refuses a query parameter it cannot read with a 400; five of them did not say so.
 	/^paths\.\/api\/v1\/(catalog\/products|catalog\/products\/\{id\}|catalog\/products\/\{id\}\/picture|orders\/paid|pos\/products)\.get\.responses\.400\./,
 	// GET /api/v1/orders existed and was not described.
@@ -43,6 +50,7 @@ const ADDED: Array<RegExp | string> = [
 	/^paths\.\/api\/v1\/catalog\/products(\/\{id\})?\.get\.responses\.200\.content\.application\/json\.schema\.properties\.(products\.items|product)\.(required\[\d+\] = "vatRate"|properties\.stock\.required\[0\] = "available"|properties\.variationLabels\.required\[[01]\] = "(names|values)")$/
 ];
 const REMOVED: Array<RegExp | string> = [
+	/^components\.securitySchemes\.(BearerAuth|ApiKeyAuth)\.description = /,
 	/^paths\.\/api\/v1\/pos\/orders\.post\.responses\.200\.content\.application\/json\.schema\.properties\.results\.items\.required\[\d\] = /,
 	/^paths\.\/api\/v1\/orders\.post\.requestBody\.content\.application\/json\.schema\.properties\.orders\.items\.properties\.(createdAt|payment|payments)\.description = /,
 	/^paths\.\/api\/v1\/orders\.post\.requestBody\.content\.application\/json\.schema\.properties\.orders\.items\.properties\.customFields\.additionalProperties\.oneOf\[\d\]\.type = /,

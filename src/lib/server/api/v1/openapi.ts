@@ -45,6 +45,10 @@ export function buildOpenApiDocument(opts?: { serverUrl?: string }) {
 					'Same authentication as the rest of v1; the wire shapes differ because a register does: ' +
 					'product slugs, whole documents instead of paginated envelopes, and payloads carrying ' +
 					'only what a register acts on. Amounts are integers in minor units, as everywhere in v1.'
+			},
+			{
+				name: 'withdrawals',
+				description: 'LNURL-withdraw: sats the shop pays from its own Lightning node'
 			}
 		],
 		paths: pathsOf(routeSheets),
