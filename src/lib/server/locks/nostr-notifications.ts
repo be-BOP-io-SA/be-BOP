@@ -7,7 +7,7 @@ import {
 	hexToNpub,
 	isAuthenticEvent,
 	isNostrConfigured,
-	nostrRelays,
+	getNostrRelays,
 	nostrToHex,
 	zodNpub
 } from '../nostr';
@@ -24,6 +24,8 @@ const lock = new Lock('notifications.nostr');
 const processingIds = new Set<string>();
 
 let relayPool: RelayPool | null = null;
+/** The relays the pool was opened on, to reopen it when Admin > Nostr changes them. */
+let poolRelays: string[] = [];
 
 export async function closeRelayPool() {
 	try {
@@ -48,6 +50,9 @@ async function maintainLock() {
 			if (initRelayPool()) {
 				processUnprocessedNotifications();
 			}
+		} else if (relayPool && !sameRelays(poolRelays, getNostrRelays())) {
+			// Reopened on the next turn, on the relays now set.
+			await closeRelayPool();
 		}
 		await new Promise((resolve) => setTimeout(resolve, 1000));
 	}
@@ -99,13 +104,18 @@ export async function processUnprocessedNotifications() {
 	}
 }
 
+function sameRelays(a: string[], b: string[]): boolean {
+	return a.length === b.length && a.every((relay) => b.includes(relay));
+}
+
 function initRelayPool(): boolean {
 	const { pubKeyHex: nostrPublicKeyHex, privKeyHex: nostrPrivateKeyHex } = getNostrKeys();
 	if (relayPool) {
 		return false;
 	}
 
-	relayPool ||= new RelayPool(nostrRelays, { autoReconnect: true });
+	poolRelays = [...getNostrRelays()];
+	relayPool ||= new RelayPool(poolRelays, { autoReconnect: true });
 
 	console.log('subscribe', nostrPublicKeyHex);
 	relayPool.subscribe(
@@ -116,7 +126,7 @@ function initRelayPool(): boolean {
 				'#p': [nostrPublicKeyHex]
 			}
 		],
-		nostrRelays,
+		poolRelays,
 		async (event /*, isAfterEose, relayURL*/) => {
 			// isAfterEose = live event
 			try {
@@ -291,7 +301,7 @@ async function handleNostrNotification(nostrNotification: NostRNotification): Pr
 		event.sig = getSignature(event, nostrPrivateKeyHex);
 
 		initRelayPool();
-		relayPool?.publish(event, nostrRelays);
+		relayPool?.publish(event, poolRelays);
 
 		await collections.nostrNotifications.updateOne(
 			{ _id: nostrNotification._id },

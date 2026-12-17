@@ -146,4 +146,10 @@ export function zodNsec() {
 		});
 }
 
-export const nostrRelays = runtimeConfig.nostrRelays;
+/**
+ * The relays set in Admin > Nostr, read on each use: a copy taken when this module loads keeps the
+ * default list, and the shop would listen for its DMs on relays it does not announce.
+ */
+export function getNostrRelays(): string[] {
+	return runtimeConfig.nostrRelays;
+}

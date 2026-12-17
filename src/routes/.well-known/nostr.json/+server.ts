@@ -1,4 +1,4 @@
-import { getNostrKeys, isNostrConfigured, nostrRelays } from '$lib/server/nostr';
+import { getNostrKeys, getNostrRelays, isNostrConfigured } from '$lib/server/nostr';
 import { error } from '@sveltejs/kit';
 import { runtimeConfig } from '$lib/server/runtime-config';
 
@@ -27,7 +27,7 @@ export const GET = () => {
 				_: nostrPublicKeyHex,
 				[runtimeConfig.brandName]: nostrPublicKeyHex
 			},
-			relays: { [nostrPublicKeyHex]: nostrRelays }
+			relays: { [nostrPublicKeyHex]: getNostrRelays() }
 		}),
 		{
 			headers: {
