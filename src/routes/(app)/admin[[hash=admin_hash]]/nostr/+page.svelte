@@ -17,6 +17,11 @@
 	let displayPublicMessages = true;
 	let displayPrivateMessages = true;
 
+	/** NIP-04 direct messages (kind 4) and NIP-17 chat messages (kind 14) */
+	function isPrivateMessage(kind: number): boolean {
+		return kind === 4 || kind === 14;
+	}
+
 	async function generateNostrKey() {
 		const hex = crypto.getRandomValues(new Uint8Array(32));
 		const nsec = bech32.encode('nsec', bech32.toWords(hex));
@@ -263,7 +268,7 @@
 <ul>
 	{#each data.receivedMessages as message}
 		<li class="break-words">
-			{#if message.kind === 4 && displayPrivateMessages}
+			{#if isPrivateMessage(message.kind) && displayPrivateMessages}
 				<span title={t('admin.nostr.encryptedMessage')}>'🔐'</span>
 
 				<time datetime={message.createdAt.toJSON()}
@@ -272,7 +277,7 @@
 				|
 				{message.source} | {message.content}
 			{/if}
-			{#if message.kind !== 4 && displayPublicMessages}
+			{#if !isPrivateMessage(message.kind) && displayPublicMessages}
 				<time datetime={message.createdAt.toJSON()}
 					>{message.createdAt.toLocaleString('en-UK')}</time
 				>
