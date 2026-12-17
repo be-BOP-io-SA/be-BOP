@@ -797,4 +797,97 @@ describe('order', () => {
 			);
 		});
 	});
+
+	describe('without a contact address', () => {
+		const NO_CONTACT_PRODUCT = {
+			...TEST_DIGITAL_PRODUCT,
+			_id: 'no-contact-product',
+			alias: ['no-contact-product'],
+			allowOrderWithoutContactAddress: true
+		};
+		const COUNTER = {
+			id: 'counter',
+			label: 'Cash at the counter',
+			instructions: '',
+			allowOrderWithoutContactAddress: true
+		};
+		const CHEQUE = { id: 'cheque', label: 'Cheque', instructions: '' };
+		const REFUSED = {
+			status: 400,
+			body: { message: expect.stringContaining('Missing npub') }
+		};
+		let previousMethods: typeof runtimeConfig.customPaymentMethods;
+		let previousIdentity: typeof runtimeConfig.sellerIdentity;
+
+		beforeEach(async () => {
+			previousMethods = runtimeConfig.customPaymentMethods;
+			runtimeConfig.customPaymentMethods = [COUNTER, CHEQUE];
+			// A shop only takes bank transfers once it has given its bank account
+			previousIdentity = runtimeConfig.sellerIdentity;
+			runtimeConfig.sellerIdentity = {
+				bank: { iban: 'FR7630001007941234567890185', bic: 'BDFEFRPP' }
+			} as typeof runtimeConfig.sellerIdentity;
+			await collections.products.insertOne(NO_CONTACT_PRODUCT);
+		});
+
+		afterEach(() => {
+			runtimeConfig.customPaymentMethods = previousMethods;
+			runtimeConfig.sellerIdentity = previousIdentity;
+		});
+
+		function order(
+			items: Parameters<typeof createOrder>[0],
+			paymentMethod: 'custom' | 'bank-transfer',
+			customPaymentMethodId?: string
+		) {
+			return createOrder(items, paymentMethod, {
+				locale: 'en',
+				user: { sessionId: 'test-session-id' },
+				shippingAddress: null,
+				userVatCountry: 'FR',
+				customPaymentMethodId
+			});
+		}
+
+		it('accepts an allowed product paid with a custom method that allows it', async () => {
+			await expect(
+				order([{ product: NO_CONTACT_PRODUCT, quantity: 1 }], 'custom', COUNTER.id)
+			).resolves.toEqual(expect.any(String));
+		});
+
+		it('refuses a custom method that does not allow it', async () => {
+			await expect(
+				order([{ product: NO_CONTACT_PRODUCT, quantity: 1 }], 'custom', CHEQUE.id)
+			).rejects.toMatchObject(REFUSED);
+		});
+
+		it('refuses a bank transfer', async () => {
+			await expect(
+				order([{ product: NO_CONTACT_PRODUCT, quantity: 1 }], 'bank-transfer')
+			).rejects.toMatchObject(REFUSED);
+		});
+
+		it('refuses a cart line that still carries a deposit', async () => {
+			await expect(
+				order(
+					[{ product: NO_CONTACT_PRODUCT, quantity: 1, depositPercentage: 50 }],
+					'custom',
+					COUNTER.id
+				)
+			).rejects.toMatchObject(REFUSED);
+		});
+
+		it('refuses a cart that mixes in a product without the option', async () => {
+			await expect(
+				order(
+					[
+						{ product: NO_CONTACT_PRODUCT, quantity: 1 },
+						{ product: TEST_DIGITAL_PRODUCT_UNLIMITED, quantity: 1 }
+					],
+					'custom',
+					COUNTER.id
+				)
+			).rejects.toMatchObject(REFUSED);
+		});
+	});
 });
