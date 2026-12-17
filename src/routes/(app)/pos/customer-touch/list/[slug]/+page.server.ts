@@ -1,4 +1,6 @@
 import { collections } from '$lib/server/database';
+import { runtimeConfig } from '$lib/server/runtime-config';
+import { computeVatRate } from '$lib/utils/vat';
 import { error } from '@sveltejs/kit';
 import type { Product } from '$lib/types/Product';
 
@@ -37,6 +39,7 @@ export const load = async ({ params, locals }) => {
 			| 'hideFromSEO'
 			| 'hideDiscountExpiration'
 			| 'bookingSpec'
+			| 'vatProfileId'
 		>
 	>(
 		{ _id: params.slug },
@@ -84,7 +87,8 @@ export const load = async ({ params, locals }) => {
 				hideFromSEO: 1,
 				hideDiscountExpiration: 1,
 				shipping: 1,
-				bookingSpec: 1
+				bookingSpec: 1,
+				vatProfileId: 1
 			}
 		}
 	);
@@ -97,8 +101,17 @@ export const load = async ({ params, locals }) => {
 		.find({ productId: params.slug })
 		.sort({ order: 1, createdAt: 1 })
 		.toArray();
+	const vatRate = computeVatRate({
+		productVatProfileId: product.vatProfileId,
+		vatProfiles: await collections.vatProfiles.find().toArray(),
+		bebopCountry: runtimeConfig.vatCountry,
+		userCountry: locals.countryCode,
+		vatSingleCountry: runtimeConfig.vatSingleCountry,
+		vatExempted: runtimeConfig.vatExempted
+	});
 	return {
 		product,
-		pictures
+		pictures,
+		vatRate
 	};
 };
