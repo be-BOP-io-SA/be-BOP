@@ -19,6 +19,7 @@ import { NOSTR_PROTOCOL_VERSION } from './handle-messages';
 import { building } from '$app/environment';
 import { rateLimit } from '../rateLimit';
 import { sendPeriodicBeacon } from '../telemetry-helpers';
+import { CHAT_MESSAGE_KIND, GIFT_WRAP_KIND, unwrapNip17Message } from '../nostr-gift-wrap';
 
 const lock = new Lock('notifications.nostr');
 const processingIds = new Set<string>();
@@ -26,6 +27,8 @@ const processingIds = new Set<string>();
 let relayPool: RelayPool | null = null;
 /** The relays the pool was opened on, to reopen it when Admin > Nostr changes them. */
 let poolRelays: string[] = [];
+/** NIP-04 direct messages, mentions, zaps, and NIP-17 direct messages in their gift wrap */
+const listenedKinds = [Kind.EncryptedDirectMessage, Kind.Text, Kind.Zap, GIFT_WRAP_KIND as Kind];
 
 export async function closeRelayPool() {
 	// Detached first: a relay that never acknowledges the close must not keep the loop below from
@@ -152,7 +155,7 @@ function initRelayPool(): boolean {
 		[
 			// Messages sent to us
 			{
-				kinds: [Kind.EncryptedDirectMessage, Kind.Text, Kind.Zap],
+				kinds: listenedKinds,
 				'#p': [nostrPublicKeyHex]
 			}
 		],
@@ -166,8 +169,41 @@ function initRelayPool(): boolean {
 				if (!event.tags.some((tag) => tag[0] === 'p' && tag[1] === nostrPublicKeyHex)) {
 					return;
 				}
-				if (![Kind.EncryptedDirectMessage, Kind.Text, Kind.Zap].includes(event.kind)) {
+				if (!listenedKinds.includes(event.kind)) {
 					return;
+				}
+
+				let received: {
+					createdAt: Date;
+					content: string;
+					kind: Kind;
+					tags: string[][];
+					source: string;
+				};
+				if (event.kind === (GIFT_WRAP_KIND as Kind)) {
+					// NIP-17 direct message: the gift wrap's own author and date are random
+					const message = unwrapNip17Message(event, nostrPrivateKeyHex);
+					if (!message) {
+						return;
+					}
+					received = {
+						createdAt: fromUnixTime(message.created_at),
+						content: message.content,
+						kind: CHAT_MESSAGE_KIND as Kind,
+						tags: message.tags,
+						source: hexToNpub(message.pubkey)
+					};
+				} else {
+					received = {
+						createdAt: fromUnixTime(event.created_at),
+						content:
+							event.kind === Kind.EncryptedDirectMessage
+								? await nip04.decrypt(nostrPrivateKeyHex, event.pubkey, event.content)
+								: event.content,
+						kind: event.kind,
+						tags: event.tags,
+						source: hexToNpub(event.pubkey)
+					};
 				}
 
 				await collections.nostrReceivedMessages.updateOne(
@@ -176,14 +212,7 @@ function initRelayPool(): boolean {
 					},
 					{
 						$setOnInsert: {
-							createdAt: fromUnixTime(event.created_at),
-							content:
-								event.kind === Kind.EncryptedDirectMessage
-									? await nip04.decrypt(nostrPrivateKeyHex, event.pubkey, event.content)
-									: event.content,
-							kind: event.kind,
-							tags: event.tags,
-							source: hexToNpub(event.pubkey),
+							...received,
 							updatedAt: new Date()
 						}
 					},
