@@ -1,0 +1,734 @@
+{
+	"health": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"ok": true,
+			"version": "v1"
+		}
+	},
+	"openapi.json": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": "<the API document>"
+	},
+	"docs": {
+		"status": 200,
+		"headers": {
+			"content-type": "text/html; charset=utf-8",
+			"cache-control": "public, max-age=300"
+		},
+		"body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n  <title>be-BOP API v1</title>\n  <link rel=\"stylesheet\" href=\"https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui.css\" integrity=\"sha384-wxLW6kwyHktdDGr6Pv1zgm/VGJh99lfUbzSn6HNHBENZlCN7W602k9VkGdxuFvPn\" crossorigin=\"anonymous\" />\n  <style>\n    body { margin: 0; background: #fafafa; }\n    .topbar { display: none; }\n  </style>\n</head>\n<body>\n  <div id=\"swagger-ui\"></div>\n  <script src=\"https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js\" integrity=\"sha384-wmyclcVGX/WhUkdkATwhaK1X1JtiNrr2EoYJ+diV3vj4v6OC5yCeSu+yW13SYJep\" crossorigin=\"anonymous\"></script>\n  <script>\n    window.ui = SwaggerUIBundle({\n      url: '/api/v1/openapi.json',\n      dom_id: '#swagger-ui',\n      deepLinking: true,\n      presets: [SwaggerUIBundle.presets.apis],\n      layout: 'BaseLayout'\n    });\n  </script>\n</body>\n</html>\n"
+	},
+	"catalog/products": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json",
+			"cache-control": "private, no-cache",
+			"etag": "\"9759c5bca1b7ef459321bcc7929ed227b96b9bb197f1462f9b8e492ddb7eaf45\""
+		},
+		"body": {
+			"ok": true,
+			"language": "en",
+			"products": [
+				{
+					"id": "ref-product",
+					"alias": ["ref-product"],
+					"type": "resource",
+					"name": "Test product",
+					"shortDescription": "Test product short description",
+					"price": {
+						"amountMinor": 10000,
+						"currency": "EUR"
+					},
+					"vatRate": 0,
+					"payWhatYouWant": false,
+					"shipping": false,
+					"tagIds": ["ref-tag"],
+					"hasVariations": false,
+					"picture": {
+						"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/128",
+						"width": 128,
+						"height": 128,
+						"formats": [
+							{
+								"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/128",
+								"width": 128,
+								"height": 128
+							},
+							{
+								"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/512",
+								"width": 512,
+								"height": 512
+							}
+						]
+					},
+					"stock": {
+						"available": 5
+					}
+				}
+			],
+			"page": {
+				"limit": 20,
+				"nextCursor": null
+			}
+		}
+	},
+	"catalog/products?picture=url&sizes=all": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json",
+			"cache-control": "private, no-cache",
+			"etag": "\"9759c5bca1b7ef459321bcc7929ed227b96b9bb197f1462f9b8e492ddb7eaf45\""
+		},
+		"body": {
+			"ok": true,
+			"language": "en",
+			"products": [
+				{
+					"id": "ref-product",
+					"alias": ["ref-product"],
+					"type": "resource",
+					"name": "Test product",
+					"shortDescription": "Test product short description",
+					"price": {
+						"amountMinor": 10000,
+						"currency": "EUR"
+					},
+					"vatRate": 0,
+					"payWhatYouWant": false,
+					"shipping": false,
+					"tagIds": ["ref-tag"],
+					"hasVariations": false,
+					"picture": {
+						"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/128",
+						"width": 128,
+						"height": 128,
+						"formats": [
+							{
+								"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/128",
+								"width": 128,
+								"height": 128
+							},
+							{
+								"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/512",
+								"width": 512,
+								"height": 512
+							}
+						]
+					},
+					"stock": {
+						"available": 5
+					}
+				}
+			],
+			"page": {
+				"limit": 20,
+				"nextCursor": null
+			}
+		}
+	},
+	"catalog/products/{id}": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json",
+			"cache-control": "private, no-cache",
+			"etag": "\"1f4bdc3d6862d28766f18cff5a698d714d5321019d739c04ee1a93d4a0bfe289\""
+		},
+		"body": {
+			"ok": true,
+			"language": "en",
+			"product": {
+				"id": "ref-product",
+				"alias": ["ref-product"],
+				"type": "resource",
+				"name": "Test product",
+				"shortDescription": "Test product short description",
+				"price": {
+					"amountMinor": 10000,
+					"currency": "EUR"
+				},
+				"vatRate": 0,
+				"payWhatYouWant": false,
+				"shipping": false,
+				"tagIds": ["ref-tag"],
+				"hasVariations": false,
+				"picture": {
+					"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/128",
+					"width": 128,
+					"height": 128,
+					"formats": [
+						{
+							"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/128",
+							"width": 128,
+							"height": 128
+						},
+						{
+							"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/512",
+							"width": 512,
+							"height": 512
+						}
+					]
+				},
+				"stock": {
+					"available": 5
+				}
+			}
+		}
+	},
+	"catalog/products/{id}/picture": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json",
+			"cache-control": "private, no-cache",
+			"etag": "\"3fe12e25537ff457e205bbb6474cc011c0af5e2cb8177740e75199dbacf95e4f\""
+		},
+		"body": {
+			"ok": true,
+			"picture": {
+				"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/128",
+				"width": 128,
+				"height": 128,
+				"formats": [
+					{
+						"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/128",
+						"width": 128,
+						"height": 128
+					},
+					{
+						"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/512",
+						"width": 512,
+						"height": 512
+					}
+				]
+			}
+		}
+	},
+	"catalog/products/{id}/picture/{width}": {
+		"status": 302,
+		"headers": {
+			"location": "https://storage.example/products/ref/128.webp"
+		},
+		"body": ""
+	},
+	"orders (list)": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"ok": true,
+			"orders": [
+				{
+					"orderId": "ref-order-3",
+					"number": 9003,
+					"status": "pending",
+					"createdAt": "2020-01-01T09:04:00.000Z",
+					"paidAt": null,
+					"amountPaid": {
+						"amountMinor": 0,
+						"currency": "EUR"
+					},
+					"seller": null,
+					"items": [
+						{
+							"productId": "test-product",
+							"name": "Test product",
+							"quantity": 1,
+							"unitPrice": {
+								"amountMinor": 1000,
+								"currency": "EUR"
+							}
+						}
+					]
+				},
+				{
+					"orderId": "ref-order-2",
+					"number": 9002,
+					"status": "paid",
+					"createdAt": "2020-01-01T09:02:00.000Z",
+					"paidAt": "2020-01-01T09:02:00.000Z",
+					"amountPaid": {
+						"amountMinor": 1000,
+						"currency": "EUR"
+					},
+					"labels": [
+						{
+							"id": "ref-label",
+							"name": "Reference"
+						}
+					],
+					"notes": [
+						{
+							"content": "Handed over",
+							"createdAt": "2020-01-01T09:03:00.000Z",
+							"author": "employee"
+						}
+					],
+					"seller": null,
+					"items": [
+						{
+							"productId": "test-product",
+							"name": "Test product",
+							"quantity": 1,
+							"unitPrice": {
+								"amountMinor": 1000,
+								"currency": "EUR"
+							}
+						}
+					]
+				},
+				{
+					"orderId": "ref-order-1",
+					"number": 9001,
+					"status": "paid",
+					"createdAt": "2020-01-01T09:01:00.000Z",
+					"paidAt": "2020-01-01T09:01:00.000Z",
+					"amountPaid": {
+						"amountMinor": 1000,
+						"currency": "EUR"
+					},
+					"seller": null,
+					"items": [
+						{
+							"productId": "test-product",
+							"name": "Test product",
+							"quantity": 1,
+							"unitPrice": {
+								"amountMinor": 1000,
+								"currency": "EUR"
+							}
+						}
+					]
+				}
+			],
+			"page": {
+				"limit": 20,
+				"nextCursor": null
+			}
+		}
+	},
+	"orders (list, filtered)": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json",
+			"etag": "<etag>"
+		},
+		"body": {
+			"ok": true,
+			"orders": [
+				{
+					"orderId": "ref-order-2",
+					"number": 9002,
+					"status": "paid",
+					"createdAt": "2020-01-01T09:02:00.000Z",
+					"paidAt": "2020-01-01T09:02:00.000Z",
+					"amountPaid": {
+						"amountMinor": 1000,
+						"currency": "EUR"
+					},
+					"labels": [
+						{
+							"id": "ref-label",
+							"name": "Reference"
+						}
+					],
+					"notes": [
+						{
+							"content": "Handed over",
+							"createdAt": "2020-01-01T09:03:00.000Z",
+							"author": "employee"
+						}
+					],
+					"seller": null,
+					"items": [
+						{
+							"productId": "test-product",
+							"name": "Test product",
+							"quantity": 1,
+							"unitPrice": {
+								"amountMinor": 1000,
+								"currency": "EUR"
+							}
+						}
+					]
+				}
+			],
+			"page": {
+				"limit": 1,
+				"nextCursor": "<position>"
+			}
+		}
+	},
+	"orders/paid": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json",
+			"cache-control": "private, no-cache",
+			"etag": "\"0582534496f0cc3ef1b235732a2bb207d94577981f57faa2a76391bc0c51637b\""
+		},
+		"body": {
+			"ok": true,
+			"orders": [
+				{
+					"orderId": "ref-order-2",
+					"number": 9002,
+					"createdAt": "2020-01-01T09:02:00.000Z",
+					"paidAt": "2020-01-01T09:02:00.000Z",
+					"amountPaid": {
+						"amountMinor": 1000,
+						"currency": "EUR"
+					},
+					"labels": [
+						{
+							"id": "ref-label",
+							"name": "Reference"
+						}
+					],
+					"notes": [
+						{
+							"content": "Handed over",
+							"createdAt": "2020-01-01T09:03:00.000Z",
+							"author": "employee"
+						}
+					],
+					"seller": null,
+					"items": [
+						{
+							"productId": "test-product",
+							"name": "Test product",
+							"quantity": 1,
+							"unitPrice": {
+								"amountMinor": 1000,
+								"currency": "EUR"
+							}
+						}
+					]
+				},
+				{
+					"orderId": "ref-order-1",
+					"number": 9001,
+					"createdAt": "2020-01-01T09:01:00.000Z",
+					"paidAt": "2020-01-01T09:01:00.000Z",
+					"amountPaid": {
+						"amountMinor": 1000,
+						"currency": "EUR"
+					},
+					"seller": null,
+					"items": [
+						{
+							"productId": "test-product",
+							"name": "Test product",
+							"quantity": 1,
+							"unitPrice": {
+								"amountMinor": 1000,
+								"currency": "EUR"
+							}
+						}
+					]
+				}
+			],
+			"page": {
+				"limit": 20,
+				"nextCursor": null
+			}
+		}
+	},
+	"orders/stream": {
+		"status": 200,
+		"headers": {
+			"content-type": "text/event-stream; charset=utf-8",
+			"cache-control": "private, no-cache, no-store, no-transform",
+			"etag": "<etag>"
+		},
+		"body": "retry: 5000\n\n:ok\n\nid: <position>\ndata: {\"orderId\":\"ref-order-1\",\"number\":9001,\"status\":\"paid\",\"createdAt\":\"2020-01-01T09:01:00.000Z\",\"paidAt\":\"2020-01-01T09:01:00.000Z\",\"amountPaid\":{\"amountMinor\":1000,\"currency\":\"EUR\"},\"seller\":null,\"items\":[{\"productId\":\"test-product\",\"name\":\"Test product\",\"quantity\":1,\"unitPrice\":{\"amountMinor\":1000,\"currency\":\"EUR\"}}]}\n\nid: <position>\ndata: {\"orderId\":\"ref-order-2\",\"number\":9002,\"status\":\"paid\",\"createdAt\":\"2020-01-01T09:02:00.000Z\",\"paidAt\":\"2020-01-01T09:02:00.000Z\",\"amountPaid\":{\"amountMinor\":1000,\"currency\":\"EUR\"},\"labels\":[{\"id\":\"ref-label\",\"name\":\"Reference\"}],\"notes\":[{\"content\":\"Handed over\",\"createdAt\":\"2020-01-01T09:03:00.000Z\",\"author\":\"employee\"}],\"seller\":null,\"items\":[{\"productId\":\"test-product\",\"name\":\"Test product\",\"quantity\":1,\"unitPrice\":{\"amountMinor\":1000,\"currency\":\"EUR\"}}]}\n\nid: <position>\ndata: {\"orderId\":\"ref-order-3\",\"number\":9003,\"status\":\"pending\",\"createdAt\":\"2020-01-01T09:04:00.000Z\",\"paidAt\":null,\"amountPaid\":{\"amountMinor\":0,\"currency\":\"EUR\"},\"seller\":null,\"items\":[{\"productId\":\"test-product\",\"name\":\"Test product\",\"quantity\":1,\"unitPrice\":{\"amountMinor\":1000,\"currency\":\"EUR\"}}]}\n\n"
+	},
+	"orders/paid/stream": {
+		"status": 200,
+		"headers": {
+			"content-type": "text/event-stream; charset=utf-8",
+			"cache-control": "private, no-cache, no-store, no-transform",
+			"etag": "<etag>"
+		},
+		"body": "retry: 5000\n\n:ok\n\nid: <position>\ndata: {\"orderId\":\"ref-order-1\",\"number\":9001,\"createdAt\":\"2020-01-01T09:01:00.000Z\",\"paidAt\":\"2020-01-01T09:01:00.000Z\",\"amountPaid\":{\"amountMinor\":1000,\"currency\":\"EUR\"},\"seller\":null,\"items\":[{\"productId\":\"test-product\",\"name\":\"Test product\",\"quantity\":1,\"unitPrice\":{\"amountMinor\":1000,\"currency\":\"EUR\"}}]}\n\nid: <position>\ndata: {\"orderId\":\"ref-order-2\",\"number\":9002,\"createdAt\":\"2020-01-01T09:02:00.000Z\",\"paidAt\":\"2020-01-01T09:02:00.000Z\",\"amountPaid\":{\"amountMinor\":1000,\"currency\":\"EUR\"},\"labels\":[{\"id\":\"ref-label\",\"name\":\"Reference\"}],\"notes\":[{\"content\":\"Handed over\",\"createdAt\":\"2020-01-01T09:03:00.000Z\",\"author\":\"employee\"}],\"seller\":null,\"items\":[{\"productId\":\"test-product\",\"name\":\"Test product\",\"quantity\":1,\"unitPrice\":{\"amountMinor\":1000,\"currency\":\"EUR\"}}]}\n\n"
+	},
+	"orders/updates/stream": {
+		"status": 200,
+		"headers": {
+			"content-type": "text/event-stream; charset=utf-8",
+			"cache-control": "private, no-cache, no-store, no-transform",
+			"etag": "<etag>"
+		},
+		"body": "retry: 5000\n\n:ok\n\nid: <position>\ndata: {\"orderId\":\"ref-order-2\",\"number\":9002,\"status\":\"paid\",\"createdAt\":\"2020-01-01T09:02:00.000Z\",\"paidAt\":\"2020-01-01T09:02:00.000Z\",\"amountPaid\":{\"amountMinor\":1000,\"currency\":\"EUR\"},\"labels\":[{\"id\":\"ref-label\",\"name\":\"Reference\"}],\"notes\":[{\"content\":\"Handed over\",\"createdAt\":\"2020-01-01T09:03:00.000Z\",\"author\":\"employee\"}],\"seller\":null,\"items\":[{\"productId\":\"test-product\",\"name\":\"Test product\",\"quantity\":1,\"unitPrice\":{\"amountMinor\":1000,\"currency\":\"EUR\"}}],\"annotatedAt\":\"2020-01-01T09:03:00.000Z\"}\n\n"
+	},
+	"pos/products": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json",
+			"cache-control": "private, no-cache",
+			"etag": "\"51464c3d742b24b14e3906c0fbc29d83ddb4a3122a7f1ea0e0943f3db5d8ccf0\""
+		},
+		"body": {
+			"products": [
+				{
+					"slug": "ref-product",
+					"name": "Test product",
+					"shortDescription": "Test product short description",
+					"picture": {
+						"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/128",
+						"width": 128,
+						"height": 128,
+						"formats": [
+							{
+								"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/128",
+								"width": 128,
+								"height": 128
+							},
+							{
+								"url": "http://localhost:5173/api/v1/catalog/products/ref-product/picture/512",
+								"width": 512,
+								"height": 512
+							}
+						]
+					},
+					"tagIds": ["ref-tag"],
+					"vatRate": 0
+				}
+			],
+			"tags": [
+				{
+					"id": "ref-tag",
+					"name": "Drinks",
+					"family": "kind"
+				}
+			]
+		}
+	},
+	"pos/orders (poll)": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json",
+			"cache-control": "private, no-cache",
+			"etag": "<etag>"
+		},
+		"body": {
+			"orders": [
+				{
+					"orderId": "ref-order-1",
+					"amount": {
+						"amountMinor": 1000,
+						"currency": "EUR"
+					}
+				},
+				{
+					"orderId": "ref-order-2",
+					"amount": {
+						"amountMinor": 1000,
+						"currency": "EUR"
+					}
+				}
+			],
+			"nextCursor": null,
+			"lastEventId": "<position>"
+		}
+	},
+	"pos/orders/stream": {
+		"status": 200,
+		"headers": {
+			"content-type": "text/event-stream; charset=utf-8",
+			"cache-control": "private, no-cache, no-store, no-transform",
+			"etag": "<etag>"
+		},
+		"body": "retry: 5000\n\n:ok\n\nid: <position>\ndata: {\"orderId\":\"ref-order-1\",\"amount\":{\"amountMinor\":1000,\"currency\":\"EUR\"}}\n\nid: <position>\ndata: {\"orderId\":\"ref-order-2\",\"amount\":{\"amountMinor\":1000,\"currency\":\"EUR\"}}\n\n"
+	},
+	"400 on a malformed parameter: catalog list": {
+		"status": 400,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"error": {
+				"code": "VALIDATION_ERROR",
+				"message": "limit must be a whole number between 1 and 100",
+				"details": {
+					"field": "limit"
+				}
+			}
+		}
+	},
+	"400 on a malformed parameter: catalog product": {
+		"status": 400,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"error": {
+				"code": "VALIDATION_ERROR",
+				"message": "picture must be one of: url, data-uri, none",
+				"details": {
+					"field": "picture"
+				}
+			}
+		}
+	},
+	"400 on a malformed parameter: catalog picture": {
+		"status": 400,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"error": {
+				"code": "VALIDATION_ERROR",
+				"message": "picture must be one of: url, data-uri, none",
+				"details": {
+					"field": "picture"
+				}
+			}
+		}
+	},
+	"400 on a malformed parameter: paid orders": {
+		"status": 400,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"error": {
+				"code": "VALIDATION_ERROR",
+				"message": "limit must be a whole number between 1 and 100",
+				"details": {
+					"field": "limit"
+				}
+			}
+		}
+	},
+	"400 on a malformed parameter: PoS catalog": {
+		"status": 400,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"error": {
+				"code": "VALIDATION_ERROR",
+				"message": "picture must be one of: url, data-uri, none",
+				"details": {
+					"field": "picture"
+				}
+			}
+		}
+	},
+	"401 without a key": {
+		"status": 401,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"error": {
+				"code": "UNAUTHORIZED",
+				"message": "Missing API key (Authorization Bearer or X-Api-Key)"
+			}
+		}
+	},
+	"403 without the right": {
+		"status": 403,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"error": {
+				"code": "FORBIDDEN",
+				"message": "API key lacks required scope: orders:write"
+			}
+		}
+	},
+	"400 on a malformed batch": {
+		"status": 400,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"error": {
+				"code": "VALIDATION_ERROR",
+				"message": "Invalid orders write payload",
+				"details": {
+					"_errors": [],
+					"orders": {
+						"_errors": ["Array must contain at least 1 element(s)"]
+					}
+				}
+			}
+		}
+	},
+	"orders (write)": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"ok": true,
+			"status": "ok",
+			"results": [
+				{
+					"externalOrderId": "ref-write-1",
+					"status": "created",
+					"orderId": "<uuid>",
+					"orderStatus": "paid"
+				}
+			]
+		}
+	},
+	"orders/{orderId}/labels": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"ok": true,
+			"orderId": "ref-order-1",
+			"labels": [
+				{
+					"id": "ref-label",
+					"name": "Reference"
+				}
+			],
+			"labelCreated": false
+		}
+	},
+	"orders/{orderId}/notes": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"ok": true,
+			"orderId": "ref-order-1",
+			"notes": [
+				{
+					"content": "Wristband handed over",
+					"createdAt": "<date>",
+					"author": "employee",
+					"alias": "API - ref-all"
+				}
+			]
+		}
+	},
+	"pos/orders (write)": {
+		"status": 200,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"results": [
+				{
+					"externalOrderId": "ref-sale-1",
+					"status": "success",
+					"orderId": "<uuid>",
+					"orderUrl": "http://localhost:5173/order/<uuid>"
+				}
+			]
+		}
+	}
+}
