@@ -48,6 +48,7 @@ export const actions: Actions = {
 				categories: z.array(categorySchema).optional(),
 				enableCustomerLogin: z.boolean({ coerce: true }),
 				timeoutNostrSeconds: z.number({ coerce: true }).int().min(10),
+				timeoutDroppedSeconds: z.number({ coerce: true }).int().min(1),
 				welcomeCmsSlug: z.string().optional()
 			})
 			.parse(json);

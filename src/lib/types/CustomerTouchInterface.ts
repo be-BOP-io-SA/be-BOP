@@ -8,5 +8,7 @@ export interface CustomerTouchInterface {
 		slug: string;
 	}>;
 	timeoutNostrSeconds?: number;
+	/** How long the deleted-order screen stays before going back to the welcome screen. */
+	timeoutDroppedSeconds?: number;
 	welcomeCmsSlug?: string;
 }

@@ -133,6 +133,16 @@
 				value="10"
 			/>
 		</label>
+		<label class="form-label">
+			Delay before the deleted-order screen goes back to the welcome screen (in seconds).
+			<input
+				name="timeoutDroppedSeconds"
+				type="number"
+				min="1"
+				class="form-input max-w-[25rem]"
+				value={data.cti?.timeoutDroppedSeconds ?? 30}
+			/>
+		</label>
 		{#each [...Array(categoryLines).keys()] as i}
 			<details
 				class="border border-gray-300 rounded-xl p-2"

@@ -3,11 +3,13 @@
 	import { goto } from '$app/navigation';
 	import { useI18n } from '$lib/i18n';
 
+	export let data;
+
 	let timeoutId: ReturnType<typeof setInterval>;
 	onMount(() => {
 		timeoutId = setTimeout(() => {
 			goto('/pos/customer-touch/welcome');
-		}, 30000);
+		}, data.timeoutSeconds * 1000);
 	});
 	onDestroy(() => {
 		if (timeoutId) {
