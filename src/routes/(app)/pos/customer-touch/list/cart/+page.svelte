@@ -48,11 +48,12 @@
 						};
 					}}
 				>
-					<div class="w-16 h-16 rounded-lg">
+					<div class="w-16 h-16 rounded-lg overflow-hidden flex-shrink-0">
 						{#if item.picture}
 							<Picture
 								picture={item.picture}
-								class="w-16 h-16 object-cover-full rounded-lg shadow-md"
+								class="w-full h-full object-cover rounded-lg shadow-md"
+								sizes="128px"
 							/>
 						{/if}
 					</div>

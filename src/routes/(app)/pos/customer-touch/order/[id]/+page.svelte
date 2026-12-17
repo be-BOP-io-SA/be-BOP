@@ -46,8 +46,8 @@
 					<div class="w-20 h-20 rounded-lg overflow-hidden flex-shrink-0">
 						<PictureComponent
 							picture={item.picture}
-							class="object-cover-full rounded-lg"
-							sizes="50px"
+							class="w-full h-full object-cover rounded-lg"
+							sizes="160px"
 						/>
 					</div>
 					<div class="flex-1">
