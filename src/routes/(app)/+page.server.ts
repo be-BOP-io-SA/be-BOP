@@ -6,6 +6,7 @@ import { addYears } from 'date-fns';
 import { omit } from '$lib/utils/omit';
 import { CUSTOMER_ROLE_ID } from '$lib/types/User';
 import { sameOriginPath } from '$lib/server/utils/sameOriginPath';
+import { translatedText } from '$lib/server/translatedText';
 
 export const load = async ({ locals, url }) => {
 	const cmsPage = await collections.cmsPages.findOne(
@@ -14,10 +15,8 @@ export const load = async ({ locals, url }) => {
 		},
 		{
 			projection: {
-				content: { $ifNull: [`$translations.${locals.language}.content`, '$content'] },
-				employeeContent: {
-					$ifNull: [`$translations.${locals.language}.employeeContent`, '$employeeContent']
-				},
+				content: translatedText(locals.language, 'content'),
+				employeeContent: translatedText(locals.language, 'employeeContent'),
 				fullScreen: 1,
 				hasEmployeeContent: 1,
 				// Without this, `cmsPage.displayRawContent` below is always
@@ -29,9 +28,7 @@ export const load = async ({ locals, url }) => {
 				hideFromSEO: 1,
 				maintenanceDisplay: 1,
 				metas: 1,
-				mobileContent: {
-					$ifNull: [`$translations.${locals.language}.mobileContent`, '$mobileContent']
-				},
+				mobileContent: translatedText(locals.language, 'mobileContent'),
 				shortDescription: {
 					$ifNull: [`$translations.${locals.language}.shortDescription`, '$shortDescription']
 				},

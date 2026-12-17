@@ -1,6 +1,7 @@
 import { collections } from '$lib/server/database';
 import { cmsFromContent } from '$lib/server/cms';
 import { omit } from '$lib/utils/omit';
+import { translatedText } from '$lib/server/translatedText';
 
 export const load = async ({ params, locals }) => {
 	const product = await collections.products.countDocuments({ _id: params.id });
@@ -12,7 +13,7 @@ export const load = async ({ params, locals }) => {
 			},
 			{
 				projection: {
-					content: { $ifNull: [`$translations.${locals.language}.content`, '$content'] },
+					content: translatedText(locals.language, 'content'),
 					title: { $ifNull: [`$translations.${locals.language}.title`, '$title'] },
 					shortDescription: {
 						$ifNull: [`$translations.${locals.language}.shortDescription`, '$shortDescription']

@@ -75,9 +75,11 @@ export function buildDefaultCmsPageFields(slug: DefaultCmsPageSlug): {
 			continue;
 		}
 		const { t } = useI18n(locale);
+		// No empty content for the zones without default text: it would hide the main content
+		// in this language as soon as the merchant fills it in.
 		translations[locale] = {
 			title: t(TITLE_KEY[slug]),
-			content: PAGES_WITHOUT_DEFAULT_TEXT.has(slug) ? '' : t('cms.defaultPage.emptyContent')
+			...(!PAGES_WITHOUT_DEFAULT_TEXT.has(slug) && { content: t('cms.defaultPage.emptyContent') })
 		};
 	}
 
