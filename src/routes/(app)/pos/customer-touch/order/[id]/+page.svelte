@@ -119,7 +119,7 @@
 				title=""
 				on:load={() => (receiptReady = { ...receiptReady, [data.order.payments[0].id]: true })}
 				bind:this={receiptIFrame[data.order.payments[0].id]}
-			/>
+			></iframe>
 		</div>
 	</div>
 </div>
