@@ -59,6 +59,7 @@ import type { PendingZap } from '$lib/types/PendingZap';
 import type { AccountingLog } from '$lib/types/AccountingLog';
 import type { ApiKey } from '$lib/types/ApiKey';
 import type { ApiV1LogEntry } from '$lib/types/ApiV1Log';
+import type { CtiOrderNotification } from '$lib/types/CtiOrderNotification';
 
 // Bigger than the default 10, helpful with MongoDB errors
 Error.stackTraceLimit = 100;
@@ -100,6 +101,7 @@ const genCollection = () => ({
 	cmsPages: db.collection<CMSPage>('cmsPages'),
 	challenges: db.collection<Challenge>('challenges'),
 	leaderboards: db.collection<Leaderboard>('leaderboards'),
+	ctiOrderNotifications: db.collection<CtiOrderNotification>('ctiNotifications'),
 	roles: db.collection<Role>('roles'),
 	users: db.collection<User>('users'),
 	discounts: db.collection<Discount>('discounts'),
