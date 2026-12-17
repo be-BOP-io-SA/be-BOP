@@ -8,6 +8,10 @@
 	export let data;
 
 	const { t } = useI18n();
+
+	/** The logo of the processor taking a card payment, from its folder. */
+	const logoOf = (processor: string | undefined) =>
+		processor ? data.fronts[processor]?.logo : undefined;
 	let timeoutId: ReturnType<typeof setInterval>;
 
 	onMount(() => {
@@ -53,16 +57,15 @@
 						class="body-hyperlink"
 					>
 						<span>{t('order.paymentLink')}</span>
-						{@const logo = payment.processor ? data.fronts[payment.processor]?.logo : undefined}
-						{#if logo}
+						{#if logoOf(payment.processor)}
 							<svg
 								fill="currentColor"
 								class="h-12"
-								viewBox={logo.viewBox}
+								viewBox={logoOf(payment.processor)?.viewBox}
 								xmlns="http://www.w3.org/2000/svg"
 							>
 								<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-								{@html logo.body}
+								{@html logoOf(payment.processor)?.body}
 							</svg>
 						{/if}
 					</a>
