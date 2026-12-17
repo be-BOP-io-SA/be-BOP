@@ -38,7 +38,7 @@
 						fileName: labels[index]
 					});
 					if ('pictureId' in upload) {
-						formData.set(`categoryPictures[${index}]`, upload.pictureId);
+						formData.set(`categories[${index}].pictureId`, upload.pictureId);
 					}
 					return upload;
 				})
@@ -287,7 +287,7 @@
 							type="file"
 							accept="image/jpeg,image/png,image/webp"
 							class="block"
-							on:change={(e) => handleFileChange(e, i - (data.cti?.categories?.length || 0))}
+							on:change={(e) => handleFileChange(e, i)}
 							disabled={submitting}
 						/>
 						<label class="form-label">

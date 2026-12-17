@@ -1,4 +1,5 @@
 import { collections } from '$lib/server/database';
+import { customerTouchIntro } from '$lib/server/customer-touch-intro';
 import { runtimeConfig } from '$lib/server/runtime-config';
 import { userIdentifier, userQuery } from '$lib/server/user';
 import type { Cart } from '$lib/types/Cart.js';
@@ -8,6 +9,7 @@ import { z } from 'zod';
 
 export const load = async ({ locals }) => {
 	await collections.carts.deleteMany(userQuery(userIdentifier(locals)));
+	return { intro: await customerTouchIntro('touch-intro-1', locals) };
 };
 
 export const actions = {

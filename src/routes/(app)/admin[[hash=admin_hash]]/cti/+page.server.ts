@@ -8,6 +8,7 @@ import { adminPrefix } from '$lib/server/admin';
 import { redirect } from '@sveltejs/kit';
 import { generatePicture } from '$lib/server/picture';
 import type { CMSPage } from '$lib/types/CmsPage';
+import { generateId } from '$lib/utils/generateId';
 
 export async function load() {
 	const pictures = await collections.pictures
@@ -41,7 +42,8 @@ export const actions: Actions = {
 			cmsSlug: z.string(),
 			label: z.string(),
 			isArchived: z.boolean({ coerce: true }),
-			position: z.coerce.number().default(0)
+			position: z.coerce.number().default(0),
+			pictureId: z.string().trim().min(1).max(500).optional()
 		});
 		const parsed = z
 			.object({
@@ -58,27 +60,28 @@ export const actions: Actions = {
 				enableCustomerTouchInterface: z.boolean({ coerce: true })
 			})
 			.parse(json);
-		const parsedPicture = z
-			.object({
-				categoryPictures: z.string().trim().min(1).max(500).array().min(1).optional()
-			})
-			.parse(json);
 		const oldCategorySlug = new Set(
 			runtimeConfig.customerTouchInterface?.categories?.map((category) => category.slug) || []
 		);
-		const newCategorySlug = parsed.categories
-			? parsed.categories.filter((category) => !oldCategorySlug.has(category.slug))
-			: [];
+		// A category whose slug did not reach the form still gets one, or its pictures would be
+		// attached to no category.
+		const categories = parsed.categories?.map(({ pictureId, ...category }) => ({
+			category: {
+				...category,
+				slug: category.slug || generateId(category.label, true).toLowerCase()
+			},
+			pictureId
+		}));
+		parsed.categories = categories?.map(({ category }) => category);
 
-		if (parsedPicture.categoryPictures && newCategorySlug.length) {
-			await Promise.all(
-				parsedPicture.categoryPictures.map(async (categoryPicture, index) => {
-					await generatePicture(categoryPicture, {
-						ctiCategorySlug: newCategorySlug[index].slug
-					});
-				})
-			);
-		}
+		await Promise.all(
+			(categories ?? [])
+				.filter(({ category, pictureId }) => pictureId && !oldCategorySlug.has(category.slug))
+				.map(({ category, pictureId }) =>
+					generatePicture(pictureId as string, { ctiCategorySlug: category.slug })
+				)
+		);
+
 		await collections.runtimeConfig.updateOne(
 			{
 				_id: 'enableCustomerTouchInterface'

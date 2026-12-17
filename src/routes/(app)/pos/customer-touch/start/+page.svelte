@@ -1,9 +1,12 @@
 <script lang="ts">
+	import CustomerTouchIntro from '$lib/components/CustomerTouchIntro.svelte';
 	import IconBack from '$lib/components/icons/IconBack.svelte';
 	import IconEmail from '$lib/components/icons/IconEmail.svelte';
 	import IconNostr from '$lib/components/icons/IconNostr.svelte';
 	import IconQr from '$lib/components/icons/IconQr.svelte';
 	import { useI18n } from '$lib/i18n';
+
+	export let data;
 
 	const { t } = useI18n();
 </script>
@@ -17,11 +20,7 @@
 		{t('customerTouch.ctaBack')}
 	</button>
 
-	<div
-		class="w-full bg-gray-100 mt-4 rounded-lg p-12 flex items-center justify-center text-center font-semibold text-gray-700 text-xl mb-4"
-	>
-		CMS Intro<br />/touch-intro-2
-	</div>
+	<CustomerTouchIntro intro={data.intro} class="w-full bg-gray-100 mt-4 rounded-lg p-12 mb-4" />
 
 	<div class="flex flex-col items-center justify-center">
 		<h1 class="text-3xl font-bold text-gray-900 m-4">{t('customerTouch.loginText')}</h1>
@@ -59,10 +58,5 @@
 				</button>
 			</div>
 		</div>
-	</div>
-	<div
-		class="w-full bg-gray-100 mt-4 rounded-lg p-12 flex items-center justify-center text-center font-semibold text-gray-700 text-xl"
-	>
-		CMS Intro<br />/touch-intro-2
 	</div>
 </div>

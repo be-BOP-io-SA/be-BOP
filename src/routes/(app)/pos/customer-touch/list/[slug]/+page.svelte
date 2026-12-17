@@ -10,6 +10,9 @@
 	import { applyAction, enhance } from '$app/forms';
 	import { invalidate } from '$app/navigation';
 	import { UrlDependency } from '$lib/types/UrlDependency';
+	import { computePriceForDisplay } from '$lib/types/Currency.js';
+	import { toCurrency } from '$lib/utils/toCurrency';
+	import { vatMultiplier } from '$lib/utils/vat';
 
 	export let data;
 	const { t } = useI18n();
@@ -29,6 +32,37 @@
 		customAmount = productPriceWithVariations(data.product, selectedVariations);
 	}
 	let loading = false;
+
+	// Same amounts as the shop's product page: the customer names a price, VAT included when the
+	// shop displays prices that way, between the product's minimum and its maximum.
+	const vatMult = data.displayVatIncludedInProduct ? vatMultiplier(data.vatRate) : 1;
+	const PWYWCurrency =
+		data.currencies.main === 'BTC' &&
+		toCurrency('BTC', data.product.price.amount, data.product.price.currency) < 0.01
+			? 'SAT'
+			: data.currencies.main;
+	const PWYWMinimum = computePriceForDisplay(
+		toCurrency(PWYWCurrency, data.product.price.amount, data.product.price.currency) * vatMult,
+		PWYWCurrency
+	);
+	const PWYWRecommended = data.product.recommendedPWYWAmount
+		? computePriceForDisplay(
+				toCurrency(PWYWCurrency, data.product.recommendedPWYWAmount, data.product.price.currency) *
+					vatMult,
+				PWYWCurrency
+		  )
+		: null;
+	const PWYWMaximum = data.product.maximumPrice
+		? computePriceForDisplay(
+				toCurrency(
+					PWYWCurrency,
+					data.product.maximumPrice.amount,
+					data.product.maximumPrice.currency
+				) * vatMult,
+				PWYWCurrency
+		  )
+		: null;
+	let PWYWAmount = Math.max(PWYWRecommended?.amount ?? 0, PWYWMinimum.amount);
 </script>
 
 <main class="flex flex-col bg-gray-100 border rounded-lg">
@@ -91,12 +125,30 @@
 			{data.product.shortDescription}
 		</p>
 
-		<div class="flex justify-between items-baseline w-full mb-8">
-			<span class="text-3xl font-bold">
-				<PriceTag amount={customAmount} currency={data.product.price.currency} main />
-			</span>
-			<span class="text-xl font-semibold">TTC</span>
-		</div>
+		{#if data.product.payWhatYouWant}
+			<input type="hidden" name="customPriceCurrency" value={PWYWCurrency} />
+			<label class="flex flex-col items-start gap-2 w-full mb-8 text-xl font-semibold">
+				{t('product.nameYourPrice', { currency: PWYWCurrency })}
+				<input
+					class="form-input w-full text-3xl font-bold"
+					type="number"
+					min={PWYWMinimum.amount}
+					max={PWYWMaximum?.amount}
+					name="customPriceAmount"
+					bind:value={PWYWAmount}
+					placeholder={t('product.pricePlaceholder')}
+					required
+					step="any"
+				/>
+			</label>
+		{:else}
+			<div class="flex justify-between items-baseline w-full mb-8">
+				<span class="text-3xl font-bold">
+					<PriceTag amount={customAmount} currency={data.product.price.currency} main />
+				</span>
+				<span class="text-xl font-semibold">TTC</span>
+			</div>
+		{/if}
 
 		<div class="w-full flex flex-col gap-2">
 			{#if data.product.standalone && data.product.hasVariations && data.product.variationLabels}

@@ -8,7 +8,15 @@ import { omit } from '$lib/utils/omit';
 import { error, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
 
-export const load = async ({}) => {};
+/** The methods the kiosk offers a button for, in this order. */
+const KIOSK_METHODS = ['card', 'paypal', 'bitcoin', 'lightning'] as const;
+
+export const load = async () => {
+	const configured = new Set<string>(paymentMethods());
+	return {
+		paymentMethods: KIOSK_METHODS.filter((method) => configured.has(method))
+	};
+};
 
 export const actions = {
 	default: async ({ request, locals }) => {
