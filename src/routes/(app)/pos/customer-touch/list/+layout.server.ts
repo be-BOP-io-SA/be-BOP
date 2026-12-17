@@ -1,6 +1,6 @@
 import { runtimeConfig } from '$lib/server/runtime-config';
 import { collections } from '$lib/server/database';
-import { CustomerTouchInterface } from '$lib/types/CustomerTouchInterface';
+import type { CustomerTouchInterface } from '$lib/types/CustomerTouchInterface';
 
 export async function load() {
 	const pictures = await collections.pictures

@@ -1,7 +1,7 @@
 import { collections } from '$lib/server/database';
 import { runtimeConfig } from '$lib/server/runtime-config';
 import { userIdentifier, userQuery } from '$lib/server/user';
-import { Cart } from '$lib/types/Cart.js';
+import type { Cart } from '$lib/types/Cart.js';
 import { error, redirect } from '@sveltejs/kit';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';

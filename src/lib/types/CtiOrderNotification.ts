@@ -1,6 +1,6 @@
 import { ObjectId } from 'mongodb';
-import { Order } from './Order';
-import { Timestamps } from './Timestamps';
+import type { Order } from './Order';
+import type { Timestamps } from './Timestamps';
 
 export interface CtiOrderNotification extends Timestamps {
 	_id: ObjectId;

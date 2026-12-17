@@ -93,7 +93,7 @@ export const load = async ({ params, locals }) => {
 		throw error(404, 'Page not found');
 	}
 
-	const pictures = collections.pictures
+	const pictures = await collections.pictures
 		.find({ productId: params.slug })
 		.sort({ order: 1, createdAt: 1 })
 		.toArray();

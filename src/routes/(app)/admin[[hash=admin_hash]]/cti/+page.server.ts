@@ -7,14 +7,14 @@ import { collections } from '$lib/server/database';
 import { adminPrefix } from '$lib/server/admin';
 import { redirect } from '@sveltejs/kit';
 import { generatePicture } from '$lib/server/picture';
-import { CMSPage } from '$lib/types/CmsPage';
+import type { CMSPage } from '$lib/types/CmsPage';
 
 export async function load() {
 	const pictures = await collections.pictures
 		.find({ ctiCategorySlug: { $exists: true } }) // Checks if the field exists
 		.sort({ createdAt: 1 })
 		.toArray();
-	const cmsPages = collections.cmsPages
+	const cmsPages = await collections.cmsPages
 		.find({})
 		.project<Pick<CMSPage, '_id'>>({
 			_id: 1

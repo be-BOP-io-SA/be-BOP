@@ -2,10 +2,13 @@
 	import { generateId } from '$lib/utils/generateId.js';
 	import { applyAction, deserialize } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
-	import { preUploadPicture } from '$lib/types/Picture.js';
+	import { pictureUploadFailureMessage, preUploadPicture } from '$lib/types/Picture.js';
+	import { useI18n } from '$lib/i18n';
 	import PictureComponent from '$lib/components/Picture.svelte';
 
 	export let data;
+
+	const { t } = useI18n();
 	let enableCustomerTouchInterface = data.enableCustomerTouchInterface;
 	let enableCustomerLogin = !!data.cti?.enableCustomerLogin;
 	let categoryLines = data.cti?.categories?.length || 1;
@@ -26,16 +29,25 @@
 		submitting = true;
 		const formData = new FormData(formElement);
 		try {
-			await Promise.all(
+			const uploads = await Promise.all(
 				categoryPictures.map(async (picture, index) => {
-					if (picture) {
-						const pictureId = await preUploadPicture(data.adminPrefix, picture[0], {
-							fileName: labels[index]
-						});
-						formData.set(`categoryPictures[${index}]`, pictureId);
+					if (!picture) {
+						return null;
 					}
+					const upload = await preUploadPicture(data.adminPrefix, picture[0], {
+						fileName: labels[index]
+					});
+					if ('pictureId' in upload) {
+						formData.set(`categoryPictures[${index}]`, upload.pictureId);
+					}
+					return upload;
 				})
 			);
+			const failed = uploads.find((upload) => upload && 'failure' in upload);
+			if (failed && 'failure' in failed) {
+				alert(pictureUploadFailureMessage(t, failed.failure));
+				return;
+			}
 			const action = (event.submitter as HTMLButtonElement | null)?.formAction.includes('?/')
 				? (event.submitter as HTMLButtonElement).formAction
 				: formElement.action;
