@@ -7,7 +7,7 @@ import {
 	hexToNpub,
 	isAuthenticEvent,
 	isNostrConfigured,
-	nostrRelays,
+	getNostrRelays,
 	nostrToHex,
 	zodNpub
 } from '../nostr';
@@ -19,19 +19,34 @@ import { NOSTR_PROTOCOL_VERSION } from './handle-messages';
 import { building } from '$app/environment';
 import { rateLimit } from '../rateLimit';
 import { sendPeriodicBeacon } from '../telemetry-helpers';
+import { CHAT_MESSAGE_KIND, GIFT_WRAP_KIND, unwrapNip17Message } from '../nostr-gift-wrap';
 
 const lock = new Lock('notifications.nostr');
 const processingIds = new Set<string>();
 
 let relayPool: RelayPool | null = null;
+/** The relays the pool was opened on, to reopen it when Admin > Nostr changes them. */
+let poolRelays: string[] = [];
+/** NIP-04 direct messages, mentions, zaps, and NIP-17 direct messages in their gift wrap */
+const listenedKinds = [Kind.EncryptedDirectMessage, Kind.Text, Kind.Zap, GIFT_WRAP_KIND as Kind];
 
 export async function closeRelayPool() {
+	// Detached first: a relay that never acknowledges the close must not keep the loop below from
+	// reopening the pool, which is what republishes the DM relay list after a change of relays.
+	const pool = relayPool;
+	relayPool = null;
+	poolRelays = [];
+	if (!pool) {
+		return;
+	}
 	try {
-		await relayPool?.close()?.then(() => console.log('Closed Nostr Relay Pool'));
+		await Promise.race([
+			Promise.resolve(pool.close()).then(() => console.log('Closed Nostr Relay Pool')),
+			new Promise((resolve) => setTimeout(resolve, 5_000))
+		]);
 	} catch (err) {
 		console.error(err);
 	}
-	relayPool = null;
 }
 
 async function maintainLock() {
@@ -48,6 +63,9 @@ async function maintainLock() {
 			if (initRelayPool()) {
 				processUnprocessedNotifications();
 			}
+		} else if (relayPool && !sameRelays(poolRelays, getNostrRelays())) {
+			// Reopened on the next turn, on the relays now set.
+			await closeRelayPool();
 		}
 		await new Promise((resolve) => setTimeout(resolve, 1000));
 	}
@@ -99,24 +117,49 @@ export async function processUnprocessedNotifications() {
 	}
 }
 
+function sameRelays(a: string[], b: string[]): boolean {
+	return a.length === b.length && a.every((relay) => b.includes(relay));
+}
+
+/**
+ * NIP-17: a client sends a DM only to the relays its recipient lists in a kind 10050 event, and
+ * sends nothing when there is none. Published each time the pool opens, so the list follows the
+ * relays set in Admin > Nostr.
+ */
+function publishDmRelayList(pubkey: string, privKeyHex: string) {
+	const event: Event = {
+		id: '',
+		content: '',
+		created_at: getUnixTime(new Date()),
+		pubkey,
+		tags: poolRelays.map((relay) => ['relay', relay]),
+		kind: 10050 as Kind,
+		sig: ''
+	};
+	event.id = getEventHash(event);
+	event.sig = getSignature(event, privKeyHex);
+	relayPool?.publish(event, poolRelays);
+}
+
 function initRelayPool(): boolean {
 	const { pubKeyHex: nostrPublicKeyHex, privKeyHex: nostrPrivateKeyHex } = getNostrKeys();
 	if (relayPool) {
 		return false;
 	}
 
-	relayPool ||= new RelayPool(nostrRelays, { autoReconnect: true });
+	poolRelays = [...getNostrRelays()];
+	relayPool ||= new RelayPool(poolRelays, { autoReconnect: true });
 
 	console.log('subscribe', nostrPublicKeyHex);
 	relayPool.subscribe(
 		[
 			// Messages sent to us
 			{
-				kinds: [Kind.EncryptedDirectMessage, Kind.Text, Kind.Zap],
+				kinds: listenedKinds,
 				'#p': [nostrPublicKeyHex]
 			}
 		],
-		nostrRelays,
+		poolRelays,
 		async (event /*, isAfterEose, relayURL*/) => {
 			// isAfterEose = live event
 			try {
@@ -126,8 +169,41 @@ function initRelayPool(): boolean {
 				if (!event.tags.some((tag) => tag[0] === 'p' && tag[1] === nostrPublicKeyHex)) {
 					return;
 				}
-				if (![Kind.EncryptedDirectMessage, Kind.Text, Kind.Zap].includes(event.kind)) {
+				if (!listenedKinds.includes(event.kind)) {
 					return;
+				}
+
+				let received: {
+					createdAt: Date;
+					content: string;
+					kind: Kind;
+					tags: string[][];
+					source: string;
+				};
+				if (event.kind === (GIFT_WRAP_KIND as Kind)) {
+					// NIP-17 direct message: the gift wrap's own author and date are random
+					const message = unwrapNip17Message(event, nostrPrivateKeyHex);
+					if (!message) {
+						return;
+					}
+					received = {
+						createdAt: fromUnixTime(message.created_at),
+						content: message.content,
+						kind: CHAT_MESSAGE_KIND as Kind,
+						tags: message.tags,
+						source: hexToNpub(message.pubkey)
+					};
+				} else {
+					received = {
+						createdAt: fromUnixTime(event.created_at),
+						content:
+							event.kind === Kind.EncryptedDirectMessage
+								? await nip04.decrypt(nostrPrivateKeyHex, event.pubkey, event.content)
+								: event.content,
+						kind: event.kind,
+						tags: event.tags,
+						source: hexToNpub(event.pubkey)
+					};
 				}
 
 				await collections.nostrReceivedMessages.updateOne(
@@ -136,14 +212,7 @@ function initRelayPool(): boolean {
 					},
 					{
 						$setOnInsert: {
-							createdAt: fromUnixTime(event.created_at),
-							content:
-								event.kind === Kind.EncryptedDirectMessage
-									? await nip04.decrypt(nostrPrivateKeyHex, event.pubkey, event.content)
-									: event.content,
-							kind: event.kind,
-							tags: event.tags,
-							source: hexToNpub(event.pubkey),
+							...received,
 							updatedAt: new Date()
 						}
 					},
@@ -158,6 +227,8 @@ function initRelayPool(): boolean {
 		undefined,
 		undefined
 	);
+	publishDmRelayList(nostrPublicKeyHex, nostrPrivateKeyHex);
+
 	return true;
 }
 
@@ -291,7 +362,7 @@ async function handleNostrNotification(nostrNotification: NostRNotification): Pr
 		event.sig = getSignature(event, nostrPrivateKeyHex);
 
 		initRelayPool();
-		relayPool?.publish(event, nostrRelays);
+		relayPool?.publish(event, poolRelays);
 
 		await collections.nostrNotifications.updateOne(
 			{ _id: nostrNotification._id },
