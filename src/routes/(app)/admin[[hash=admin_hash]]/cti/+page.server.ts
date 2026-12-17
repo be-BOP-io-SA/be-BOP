@@ -11,6 +11,24 @@ import type { CMSPage } from '$lib/types/CmsPage';
 import { generateId } from '$lib/utils/generateId';
 
 export async function load() {
+	// A category saved without a slug gets one now, so that its "Add picture" link points to it.
+	const cti = runtimeConfig.customerTouchInterface;
+	const savedCategories = cti?.categories;
+	if (cti && savedCategories?.some((category) => !category.slug)) {
+		const repaired = {
+			...cti,
+			categories: savedCategories.map((category) => ({
+				...category,
+				slug: category.slug || generateId(category.label, true).toLowerCase()
+			}))
+		};
+		await collections.runtimeConfig.updateOne(
+			{ _id: 'customerTouchInterface' },
+			{ $set: { data: repaired, updatedAt: new Date() } },
+			{ upsert: true }
+		);
+		runtimeConfig.customerTouchInterface = repaired;
+	}
 	const pictures = await collections.pictures
 		.find({ ctiCategorySlug: { $exists: true } }) // Checks if the field exists
 		.sort({ createdAt: 1 })

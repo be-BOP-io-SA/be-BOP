@@ -26,8 +26,8 @@
 		}
 	}
 	async function handleSubmit(event: SubmitEvent) {
-		submitting = true;
 		const formData = new FormData(formElement);
+		submitting = true;
 		try {
 			const uploads = await Promise.all(
 				categoryPictures.map(async (picture, index) => {
