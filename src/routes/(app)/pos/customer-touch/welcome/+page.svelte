@@ -1,7 +1,10 @@
-<script>
+<script lang="ts">
+	import CustomerTouchIntro from '$lib/components/CustomerTouchIntro.svelte';
 	import IconBag from '$lib/components/icons/IconBag.svelte';
 	import IconChair from '$lib/components/icons/IconChair.svelte';
 	import { useI18n } from '$lib/i18n';
+
+	export let data;
 
 	const { t } = useI18n();
 	let target = '';
@@ -32,9 +35,5 @@
 			>
 		</button>
 	</div>
-	<div class="grid grid-cols sm:flex-row gap-6 mt-2">
-		<div class="flex flex-col items-center p-10 bg-gray-100 rounded-xl shadow-md justify-center">
-			CMS Intro /touch-intro-1
-		</div>
-	</div>
+	<CustomerTouchIntro intro={data.intro} class="mt-2 p-10 bg-gray-100 rounded-xl shadow-md" />
 </form>
