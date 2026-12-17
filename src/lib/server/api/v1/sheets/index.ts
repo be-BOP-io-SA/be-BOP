@@ -55,6 +55,7 @@ import {
 	paymentSchema
 } from '../schemas/orders-write';
 import type { RouteSheet, SchemaSpec } from './routeSheet';
+import { createWithdrawalSheet } from './withdrawals';
 import { errorEnvelopeSchema } from './shared';
 
 /** Every operation the API describes from its sheet, rather than in the document itself. */
@@ -77,7 +78,8 @@ export const routeSheets: RouteSheet[] = [
 	getPosCatalogSheet,
 	streamPaidPosOrdersSheet,
 	listPaidPosOrdersSheet,
-	pushPosSalesSheet
+	pushPosSalesSheet,
+	createWithdrawalSheet
 ];
 
 /** The schemas the document defines once, under the name the answers point at. */
