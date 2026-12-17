@@ -3,8 +3,8 @@ import { collections } from '$lib/server/database';
 import { isLndConfigured, lndGetInfo } from '$lib/server/lnd';
 import {
 	getNostrKeys,
+	getNostrRelays,
 	isNostrConfigured,
-	nostrRelays,
 	nostrToHex,
 	resetNostrKeys,
 	zodNpub,
@@ -112,7 +112,8 @@ export const actions = {
 		};
 	},
 	getMetadata: async ({ request }) => {
-		const relayPool = new RelayPool(nostrRelays);
+		const relays = getNostrRelays();
+		const relayPool = new RelayPool(relays);
 
 		const { npub } = z
 			.object({
@@ -130,7 +131,7 @@ export const actions = {
 						kinds: [Kind.Metadata]
 					}
 				],
-				nostrRelays,
+				relays,
 				(event) => {
 					metadata.push(event);
 				}

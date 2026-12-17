@@ -3,6 +3,7 @@ import { collections } from '../database';
 import { Lock } from '../lock';
 import type { NostRReceivedMessage } from '$lib/types/NostRReceivedMessage';
 import { Kind } from 'nostr-tools';
+import { CHAT_MESSAGE_KIND } from '../nostr-gift-wrap';
 import { ORIGIN } from '$lib/server/env-config';
 import { refreshPromise, runtimeConfig } from '../runtime-config';
 import { toSatoshis } from '$lib/utils/toSatoshis';
@@ -97,7 +98,8 @@ async function handleReceivedMessage(message: NostRReceivedMessage): Promise<voi
 
 		const isCustomer =
 			(await collections.nostrNotifications.countDocuments({ dest: senderNpub }, { limit: 1 })) > 0;
-		const isPrivateMessage = message.kind === Kind.EncryptedDirectMessage;
+		const isPrivateMessage =
+			message.kind === Kind.EncryptedDirectMessage || message.kind === (CHAT_MESSAGE_KIND as Kind);
 
 		const send = (message: string) => sendMessage(senderNpub, message, minCreatedAt);
 
