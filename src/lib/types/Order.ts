@@ -9,19 +9,44 @@ import type { ObjectId } from 'mongodb';
 import { sumCurrency } from '$lib/utils/sumCurrency';
 import type { LanguageKey } from '$lib/translations';
 import type { User } from './User';
-import { getWeek, getWeekOfMonth } from 'date-fns';
+import { differenceInMinutes, getWeek, getWeekOfMonth } from 'date-fns';
 import type { Ticket } from './Ticket';
 import type { OrderLabel } from './OrderLabel';
 import { toBitcoins } from '$lib/utils/toBitcoins';
 import type { ScheduleEventBooked } from './Schedule';
+import type { PickDeep } from 'type-fest';
+import type { CheckoutFieldType } from './CheckoutFieldConfig';
 
-export type OrderPaymentStatus = 'pending' | 'paid' | 'expired' | 'canceled' | 'failed';
+export const ORDER_PAYMENT_STATUSES = ['pending', 'paid', 'expired', 'canceled', 'failed'] as const;
+export type OrderPaymentStatus = (typeof ORDER_PAYMENT_STATUSES)[number];
 
 export type DiscountType = 'fiat' | 'percentage';
 
 export type Price = {
 	amount: number;
 	currency: Currency;
+	/**
+	 * Number of decimal places for storing this price.
+	 *
+	 * **Optional for backwards compatibility** - when undefined, defaults to
+	 * FRACTION_DIGITS_PER_CURRENCY (per ISO 4217).
+	 *
+	 * New prices saved with storage precision will have this set to
+	 * STORAGE_FRACTION_DIGITS_PER_CURRENCY (8 for fiat & BTC, 0 for SAT).
+	 *
+	 * This allows storing precise base prices (e.g., 17.24137931 XPF HT) that
+	 * result in a clean round-trip when input was a VAT-included value
+	 * (e.g., 20 XPF TTC at 16% VAT).
+	 *
+	 * @example
+	 * // Old price from DB (no precision field):
+	 * { amount: 5.00, currency: 'CHF' }  // precision defaults to 2
+	 *
+	 * @example
+	 * // New price from DB (with precision):
+	 * { amount: 17.24137931, currency: 'XPF', precision: 8 }
+	 */
+	precision?: number;
 };
 
 export interface Note {
@@ -37,6 +62,17 @@ export interface Note {
 	role: string | null;
 	content: string;
 	createdAt: Date;
+}
+
+export interface CollectedCheckoutField {
+	fieldId: string;
+	slug: string;
+	name: string;
+	label: string;
+	type: CheckoutFieldType;
+	value?: string;
+	address?: OrderAddress;
+	isPersonalData?: boolean;
 }
 
 export interface OrderPayment {
@@ -85,10 +121,33 @@ export interface OrderPayment {
 	};
 	method: PaymentMethod;
 	processor?: PaymentProcessor;
+
+	/**
+	 * For 'point-of-sale' payments, specifies the subtype slug
+	 * References PosPaymentSubtype.slug
+	 *
+	 * Examples: "cash", "check", "external-tpe"
+	 *
+	 * If undefined → legacy PoS payment (backward compatibility)
+	 */
+	posSubtype?: string;
+
+	/**
+	 * Optional integrator-stable id for a payment row (Face A / PoS), kept as the caller sent it,
+	 * parallel to Order.externalOrderId.
+	 */
+	externalPaymentId?: string;
+
 	/**
 	 * Can be unset for cash or bank transfer payments for example.
 	 */
 	expiresAt?: Date;
+	/**
+	 * The order routine expires this payment itself once `expiresAt` is past, because no processor
+	 * follows it. Only set by what writes such a payment; without it a deadline is never enforced
+	 * this way.
+	 */
+	expireAtDeadline?: true;
 	/** Bitcoin / LN address, payment link */
 	address?: string;
 	paidAt?: Date;
@@ -125,11 +184,51 @@ export interface OrderPayment {
 	};
 
 	lastStatusNotified?: OrderPaymentStatus;
+	/**
+	 * Onchain bitcoin only: a full-amount TX has been detected but is not yet confirmed
+	 * to the required threshold. Keeps the order from expiring while funds are in flight
+	 * and lets the buyer see "received, awaiting confirmation".
+	 */
+	awaitingConfirmation?: boolean;
+	/**
+	 * Onchain bitcoin only: when a previously-seen full-amount TX disappeared from the
+	 * mempool *after* the order's expiry deadline. Starts a short grace window so an RBF
+	 * replacement (or a lagging mempool backend) can reappear before the order expires.
+	 * Cleared as soon as the TX is seen again.
+	 */
+	mempoolMissingSince?: Date;
 	bankTransferNumber?: string;
 	detail?: string;
+	cashbackAmount?: Price;
+	/**
+	 * When method is 'custom', a snapshot of the chosen custom payment method taken at order time,
+	 * so editing or removing it later doesn't change what this order shows the customer.
+	 */
+	customPaymentMethod?: { id: string; label: string; instructions: string };
 }
 
-export const FAKE_ORDER_INVOICE_NUMBER = -1;
+/**
+ * How the buyer is asked to pay, as the processor declares it. Lives here rather than in
+ * the server-only SDK because the payment page needs it.
+ */
+export type SerializedPaymentPresentation = {
+	kind: 'qr' | 'redirect' | 'embedded' | 'manual';
+	/** URI the QR image links to, so tapping it opens a wallet. */
+	qrLink?: string;
+	/** Tags a wallet browser extension looks for on the payment page. */
+	headTags?: Array<{ name: string; content: string }>;
+};
+
+export type SerializedOrderPayment = Omit<OrderPayment, '_id'> & {
+	id: string;
+	tapToPayOnActivationUrl?: string;
+	posSubtypeHasProcessor?: boolean;
+	confirmationBlocksRequired: number;
+	presentation?: SerializedPaymentPresentation;
+};
+
+/** On the order page's address, the id of the payment the buyer has just come back from. */
+export const PAYMENT_RETURN_PARAM = 'paymentReturn';
 
 export interface OrderAddress {
 	firstName: string;
@@ -154,7 +253,23 @@ export interface Order extends Timestamps {
 	number: number;
 	locale: LanguageKey;
 
+	/**
+	 * be-BOP version (git commit SHA from PUBLIC_VERSION) at the time the order was created.
+	 * Useful for post-mortem diagnosis if something goes wrong with a saved order.
+	 * Optional for backwards compatibility with orders created before this field existed.
+	 */
+	bebopVersion?: string;
+
 	items: Array<{
+		/**
+		 * Unique identifier for a line in the order.
+		 *
+		 * Used to correlate a specific item in the cart or orderTab. Special care
+		 * should be taken for this value not to be controlled by the user.
+		 *
+		 * Only optional for backwards compatibility.
+		 */
+		_id?: ObjectId;
 		product: Product;
 		quantity: number;
 		customPrice?: { amount: number; currency: Currency };
@@ -189,10 +304,16 @@ export interface Order extends Timestamps {
 			_id: ScheduleEventBooked['_id'];
 			start: Date;
 			end: Date;
+			bookedDates?: Date[];
 		};
 		vatRate: number;
 		tickets?: Array<Ticket['ticketId']>;
 	}>;
+	orderTabSlug?: string;
+	orderTabId?: ObjectId;
+	cartId?: ObjectId;
+	splitMode?: 'items' | 'shares';
+	peopleCountFromPosUi?: number;
 
 	shippingAddress?: OrderAddress;
 	billingAddress?: OrderAddress;
@@ -201,8 +322,12 @@ export interface Order extends Timestamps {
 		currency: Currency;
 	};
 
+	/**
+	 * Per-rate VAT breakdown metadata. The monetary amounts live in
+	 * `currencySnapshot.{main,priceReference,secondary,accounting}.vat[]` (index-aligned),
+	 * snapshotted in every configured currency — see issue #2492.
+	 */
 	vat?: Array<{
-		price: Price;
 		rate: number;
 		country: CountryAlpha2;
 	}>;
@@ -250,6 +375,12 @@ export interface Order extends Timestamps {
 	 */
 	status: OrderPaymentStatus;
 
+	/**
+	 * Set once, when the order first became paid and its goods were issued. Tickets, stock and
+	 * subscription cycles are not recoverable if applied twice, and several paths reach that code.
+	 */
+	paidEffectsAppliedAt?: Date;
+
 	payments: OrderPayment[];
 
 	sellerIdentity: SellerIdentity | null;
@@ -270,9 +401,16 @@ export interface Order extends Timestamps {
 		price: Price;
 	};
 
+	/**
+	 * The automatic discount baked into the item prices, if any. Recorded so a later change to
+	 * the order — the payment method above all — can re-check the conditions it was granted under.
+	 */
+	appliedAutoDiscountId?: string;
+
 	clientIp?: string;
 	notes?: Note[];
 	receiptNote?: string;
+	customCheckoutFields?: CollectedCheckoutField[];
 	onLocation?: boolean;
 	engagements?: {
 		acceptedTermsOfUse?: boolean;
@@ -281,11 +419,35 @@ export interface Order extends Timestamps {
 		acceptedExportationAndVATObligation?: boolean;
 	};
 	orderLabelIds?: OrderLabel['_id'][];
+	dataAnonymized?: boolean;
+	/**
+	 * Last time a note or a label was put on the order, or its personal data erased. Kept apart from
+	 * `updatedAt` on purpose: those writes do not change what was sold or paid, so they must not make
+	 * the order look changed to anything that follows sales and payments.
+	 */
+	annotatedAt?: Date;
+
+	/**
+	 * The reference the caller gave when it wrote this order through the public API. Not unique:
+	 * a key allowed several orders per reference shares it between them, and a key that is not is
+	 * refused a reference it already sent. Absent on orders placed outside the API.
+	 */
+	externalOrderId?: string;
+	/** ApiKey._id that created this order via /api/v1/orders. */
+	externalSourceApiKeyId?: ObjectId;
+	/**
+	 * Set when the order was written through the public API with `notifications: false`: nobody is
+	 * notified about its payments — neither the customer nor the shop's own copies. Webhooks and the
+	 * API's event streams are not notifications and still see the order.
+	 */
+	skipNotifications?: boolean;
 }
 interface SimplifiedOrderPayment {
 	id: string;
 	method: PaymentMethod;
 	status: OrderPaymentStatus;
+	/** For method 'custom', the chosen method's snapshotted label (for display). */
+	customPaymentMethod?: { label: string };
 }
 interface SimplifiedOrderNotes {
 	content: string;
@@ -299,7 +461,8 @@ export type SimplifiedOrder = Omit<Order, 'payments' | 'notes'> & {
 export function orderAmountWithNoPaymentsCreated(
 	order: Pick<Order, 'currencySnapshot'> & {
 		payments: Pick<OrderPayment, 'currencySnapshot' | 'status'>[];
-	}
+	},
+	opts?: { ignorePendingPayments?: boolean }
 ): number {
 	return sumCurrency(order.currencySnapshot.main.totalPrice.currency, [
 		{
@@ -307,7 +470,11 @@ export function orderAmountWithNoPaymentsCreated(
 			currency: order.currencySnapshot.main.totalPrice.currency
 		},
 		...order.payments
-			.filter((payment) => payment.status === 'pending' || payment.status === 'paid')
+			.filter((payment) =>
+				opts?.ignorePendingPayments
+					? payment.status === 'paid'
+					: payment.status === 'pending' || payment.status === 'paid'
+			)
 			.map((payment) => ({
 				amount: -payment.currencySnapshot.main.price.amount,
 				currency: payment.currencySnapshot.main.price.currency
@@ -341,7 +508,10 @@ export const PAYMENT_METHOD_EMOJI: Record<PaymentMethod, string> = {
 	'point-of-sale': '🛒',
 	lightning: '⚡',
 	bitcoin: '₿',
-	free: '🆓'
+	free: '🆓',
+	taler: '🅣',
+	osb: '🇵🇫',
+	custom: '🧾'
 };
 
 export const ORDER_PAGINATION_LIMIT = 50;
@@ -414,4 +584,63 @@ export function bitcoinPaymentQrCodeString(
 
 export function lightningPaymentQrCodeString(paymentAddress: string) {
 	return `lightning:${paymentAddress}`;
+}
+
+export type OrderItemInfoNeededForFinalPrice = PickDeep<
+	Order['items'][0],
+	| 'currencySnapshot'
+	| 'discountPercentage'
+	| 'booking.start'
+	| 'booking.end'
+	| 'booking.bookedDates'
+	| 'product.bookingSpec.slotMinutes'
+	| 'quantity'
+	| 'freeQuantity'
+>;
+
+export function orderItemPrice(
+	item: OrderItemInfoNeededForFinalPrice,
+	currency: 'main' | 'priceReference' | 'secondary' | 'accounting'
+) {
+	return (
+		orderItemPriceUndiscounted(item, currency) *
+		(item.discountPercentage ? (100 - item.discountPercentage) / 100 : 1)
+	);
+}
+
+export function orderIndividualItemPrice(
+	item: Pick<Order['items'][0], 'currencySnapshot' | 'discountPercentage'>,
+	currency: 'main' | 'priceReference' | 'secondary' | 'accounting'
+) {
+	const currencySnapshot = item.currencySnapshot[currency];
+	if (!currencySnapshot) {
+		throw new Error(`Currency snapshot ${currency} not found`);
+	}
+	return (
+		(currencySnapshot.customPrice?.amount ?? currencySnapshot.price.amount) *
+		(item.discountPercentage ? (100 - item.discountPercentage) / 100 : 1)
+	);
+}
+
+export function orderItemPriceUndiscounted(
+	item: OrderItemInfoNeededForFinalPrice,
+	currency: 'main' | 'priceReference' | 'secondary' | 'accounting'
+) {
+	const currencySnapshot = item.currencySnapshot[currency];
+	if (!currencySnapshot) {
+		throw new Error(`Currency snapshot ${currency} not found`);
+	}
+
+	const quantity =
+		item.booking && item.product.bookingSpec
+			? item.booking.bookedDates?.length ??
+			  differenceInMinutes(item.booking.end, item.booking.start) /
+					item.product.bookingSpec.slotMinutes
+			: item.quantity;
+
+	const paidQuantity = Math.max(quantity - (item.freeQuantity ?? 0), 0);
+	const price =
+		(currencySnapshot.customPrice?.amount ?? currencySnapshot.price.amount) * paidQuantity;
+
+	return price;
 }

@@ -21,7 +21,11 @@ export const actions = {
 			throw error(403, 'You cannot update a customer from here');
 		}
 
-		const allowedRoles = await collections.roles.find().toArray();
+		// Only a super-admin may hand out their own tier: the edit guard further down covers
+		// editing an existing super-admin, not granting the role in the first place.
+		const allowedRoles = (await collections.roles.find().toArray()).filter(
+			(role) => role._id !== SUPER_ADMIN_ROLE_ID || locals.user?.roleId === SUPER_ADMIN_ROLE_ID
+		);
 
 		const parsed = z
 			.object({
@@ -30,7 +34,7 @@ export const actions = {
 				recoveryEmail: z.string().email().optional(),
 				recoveryNpub: zodNpub().optional(),
 				status: z.enum(['enabled', 'disabled']).optional(),
-				roleId: z.enum([allowedRoles[0]._id, ...allowedRoles.map((role) => role._id)]).optional(),
+				roleId: z.enum(allowedRoles.map((role) => role._id) as [string, ...string[]]).optional(),
 				hasPosOptions: z.boolean({ coerce: true })
 			})
 			.parse({
@@ -52,7 +56,7 @@ export const actions = {
 			throw error(404, 'Role not found');
 		}
 		try {
-			const hasPosOptions = parsed.hasPosOptions || role.hasPosOptions;
+			const hasPosOptions = parsed.hasPosOptions || !!role.hasPosOptions;
 
 			await collections.users.updateOne(
 				{ _id: user._id },

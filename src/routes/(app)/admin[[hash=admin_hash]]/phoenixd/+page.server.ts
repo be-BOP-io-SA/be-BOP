@@ -1,4 +1,5 @@
 import { collections } from '$lib/server/database.js';
+import { PHOENIXD_ENDPOINT_URL, PHOENIXD_HTTP_PASSWORD } from '$lib/server/env-config';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { setTimeout } from 'node:timers/promises';
 import {
@@ -13,10 +14,12 @@ import {
 } from '$lib/server/phoenixd.js';
 import { runtimeConfig } from '$lib/server/runtime-config';
 import { updateLightningInvoiceDescription } from '$lib/server/actions.js';
+import { omit } from '$lib/utils/omit.js';
 import { fail } from '@sveltejs/kit';
 import { z } from 'zod';
 
 export const load = async () => {
+	const configManagedByEnvVars = !!PHOENIXD_ENDPOINT_URL && !!PHOENIXD_HTTP_PASSWORD;
 	if (!isPhoenixdConfigured()) {
 		const dockerIp = await Promise.race([
 			dnsLookup('host.docker.internal').catch(() => null),
@@ -24,9 +27,10 @@ export const load = async () => {
 		]);
 
 		return {
+			configManagedByEnvVars,
+			dockerIp: dockerIp?.address,
 			lightningInvoiceDescription: runtimeConfig.lightningQrCodeDescription,
-			phoenixd: runtimeConfig.phoenixd,
-			dockerIp: dockerIp?.address
+			phoenixd: omit(runtimeConfig.phoenixd, 'password')
 		};
 	}
 
@@ -35,19 +39,21 @@ export const load = async () => {
 		const balance = await phoenixdBalance();
 		const bolt12Address = await phoenixdGetBolt12();
 		return {
-			lightningInvoiceDescription: runtimeConfig.lightningQrCodeDescription,
-			phoenixd: runtimeConfig.phoenixd,
-			nodeInfo,
 			balance,
-			bolt12Address
+			bolt12Address,
+			lightningInvoiceDescription: runtimeConfig.lightningQrCodeDescription,
+			nodeInfo,
+			phoenixd: omit(runtimeConfig.phoenixd, 'password'),
+			configManagedByEnvVars
 		};
 	} catch (err) {
 		return {
-			lightningInvoiceDescription: runtimeConfig.lightningQrCodeDescription,
-			phoenixd: runtimeConfig.phoenixd,
-			nodeInfo: null,
 			balance: null,
-			bolt12Address: null
+			bolt12Address: null,
+			lightningInvoiceDescription: runtimeConfig.lightningQrCodeDescription,
+			nodeInfo: null,
+			phoenixd: omit(runtimeConfig.phoenixd, 'password'),
+			configManagedByEnvVars
 		};
 	}
 };
@@ -60,6 +66,10 @@ export const actions = {
 		const res = await phoenixdDetected(url);
 
 		if (res) {
+			// The stored password must never be sent to a server it was not entered for
+			if (url !== runtimeConfig.phoenixd.url) {
+				runtimeConfig.phoenixd.password = '';
+			}
 			runtimeConfig.phoenixd.enabled = true;
 			runtimeConfig.phoenixd.url = url;
 			await collections.runtimeConfig.updateOne(

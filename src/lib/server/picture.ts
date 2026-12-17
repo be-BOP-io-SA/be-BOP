@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import sharp, { type Metadata } from 'sharp';
 import { collections, withTransaction } from '$lib/server/database';
 import type { ClientSession } from 'mongodb';
 import { error } from '@sveltejs/kit';
@@ -10,13 +10,52 @@ import {
 	s3SchedulePrefix,
 	s3SliderPrefix,
 	s3TagPrefix,
-	s3client
+	getS3Client
 } from './s3';
 import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
-import { S3_BUCKET } from '$env/static/private';
+import { runtimeConfig } from '$lib/server/runtime-config';
 import * as mimeTypes from 'mime-types';
 import type { ImageData, Picture, TagType } from '../types/Picture';
 import type { SetRequired } from 'type-fest';
+
+const SVG_RENDER_SIZE = 2048;
+// sharp refuses a density outside this range; it bites for SVGs a few pixels or a mile wide.
+const MIN_SVG_DENSITY = 1;
+const MAX_SVG_DENSITY = 100_000;
+
+/**
+ * Uploaded files can be served as is, and an SVG could carry script: an SVG is rendered to a
+ * PNG large enough to stay sharp, so that only the PNG is ever stored.
+ */
+export async function rasterizeIfSvg(upload: Buffer): Promise<Buffer> {
+	const { format, width, height } = await sharp(upload)
+		.metadata()
+		.catch(() => {
+			throw error(400, 'Invalid image');
+		});
+
+	if (format !== 'svg') {
+		return upload;
+	}
+
+	if (!width || !height) {
+		throw error(400, 'Invalid SVG: no width or height');
+	}
+
+	// Sizes read from an SVG are at sharp's default 72 DPI.
+	const density = Math.min(
+		Math.max((72 * SVG_RENDER_SIZE) / Math.max(width, height), MIN_SVG_DENSITY),
+		MAX_SVG_DENSITY
+	);
+
+	return sharp(upload, { density })
+		.resize(SVG_RENDER_SIZE, SVG_RENDER_SIZE, { fit: 'inside', withoutEnlargement: true })
+		.png()
+		.toBuffer()
+		.catch(() => {
+			throw error(400, 'Invalid SVG');
+		});
+}
 
 /**
  * Upload picture to S3 under different formats, and create a document in db.pictures.
@@ -24,21 +63,20 @@ import type { SetRequired } from 'type-fest';
  * You can associate the picture to a product, and you can pass a callback called at the end that if it fails,
  * will cancel everything (remove from DB and S3)
  */
-export async function generatePicture(
-	pictureId: string,
-	opts?: {
-		productId?: string;
-		tag?: { _id: string; type: TagType };
-		slider?: { _id: string; url?: string; openNewTab?: boolean };
-		galleryId?: string;
-		ctiCategorySlug?: string;
-		schedule?: {
-			_id: string;
-			eventSlug: string;
-		};
-		cb?: (session: ClientSession) => Promise<void>;
-	}
-): Promise<void> {
+type PictureOptions = {
+	productId?: string;
+	tag?: { _id: string; type: TagType };
+	slider?: { _id: string; url?: string; openNewTab?: boolean };
+	galleryId?: string;
+	ctiCategorySlug?: string;
+	schedule?: {
+		_id: string;
+		eventSlug: string;
+	};
+	cb?: (session: ClientSession) => Promise<void>;
+};
+
+export async function generatePicture(pictureId: string, opts?: PictureOptions): Promise<void> {
 	const pendingPicture = await collections.pendingPictures.findOne({
 		_id: pictureId
 	});
@@ -53,27 +91,42 @@ export async function generatePicture(
 		throw error(400, 'Error when uploading picture');
 	}
 
-	const buffer = Buffer.from(await resp.arrayBuffer());
+	const upload = Buffer.from(await resp.arrayBuffer());
 
-	if (!resp.ok) {
-		throw error(400, 'Error when uploading picture');
-	}
-
-	await s3client
+	await getS3Client()
 		.deleteObject({
 			Key: pendingPicture.storage.original.key,
-			Bucket: S3_BUCKET
+			Bucket: runtimeConfig.s3.bucket
 		})
 		.catch();
 
 	await collections.pendingPictures.deleteOne({ _id: pictureId });
 
-	if (buffer.length > 10 * 1024 * 1024) {
+	await storePicture({ _id: pictureId, name: pendingPicture.name, upload }, opts);
+}
+
+export function pictureMime({
+	format,
+	compression
+}: Partial<Pick<Metadata, 'format' | 'compression'>>): string | false {
+	// sharp names AVIF by its HEIF container, which browsers do not display.
+	return format === 'heif' && compression === 'av1' ? 'image/avif' : mimeTypes.lookup(format ?? '');
+}
+
+/**
+ * Same as generatePicture, for a file the server received itself.
+ */
+export async function storePicture(
+	{ _id, name, upload }: { _id: string; name: string; upload: Buffer },
+	opts?: PictureOptions
+): Promise<void> {
+	if (upload.length > 10 * 1024 * 1024) {
 		throw error(400, 'Image too big, 10MB max');
 	}
 
+	const buffer = await rasterizeIfSvg(upload);
 	const image = sharp(buffer);
-	const { width, height, format } = await image.metadata();
+	const { width, height, format, compression } = await image.metadata();
 
 	if (!width || !height) {
 		throw error(400, 'Invalid image: no height or width');
@@ -83,13 +136,12 @@ export async function generatePicture(
 		throw error(400, 'Invalid image format');
 	}
 
-	const mime = mimeTypes.lookup(format);
+	const mime = pictureMime({ format, compression });
 
 	if (!mime) {
 		throw error(400, 'Invalid image format: ' + format);
 	}
 
-	const _id = pictureId;
 	const extension = '.' + mimeTypes.extension(mime);
 
 	const uploadedKeys: string[] = [];
@@ -110,9 +162,9 @@ export async function generatePicture(
 
 	const path = `${pathPrefix}${_id}${extension}`;
 
-	await s3client.send(
+	await getS3Client().send(
 		new PutObjectCommand({
-			Bucket: S3_BUCKET,
+			Bucket: runtimeConfig.s3.bucket,
 			Key: path,
 			Body: buffer,
 			ContentType: mime
@@ -133,9 +185,9 @@ export async function generatePicture(
 		if (width <= 2048 && height <= 2048) {
 			const key = `${pathPrefix}${_id}-${width}x${height}.webp`;
 			const buffer = await image.toFormat('webp').toBuffer();
-			await s3client.send(
+			await getS3Client().send(
 				new PutObjectCommand({
-					Bucket: S3_BUCKET,
+					Bucket: runtimeConfig.s3.bucket,
 					Key: key,
 					Body: buffer,
 					ContentType: 'image/webp'
@@ -167,9 +219,9 @@ export async function generatePicture(
 				}
 
 				const key = `${pathPrefix}${_id}-${newWidth}x${newHeight}.webp`;
-				await s3client.send(
+				await getS3Client().send(
 					new PutObjectCommand({
-						Bucket: S3_BUCKET,
+						Bucket: runtimeConfig.s3.bucket,
 						Key: key,
 						Body: buffer,
 						ContentType: 'image/webp'
@@ -191,7 +243,7 @@ export async function generatePicture(
 			await collections.pictures.insertOne(
 				{
 					_id,
-					name: pendingPicture.name,
+					name,
 					storage: {
 						original,
 						formats
@@ -222,7 +274,9 @@ export async function generatePicture(
 	} catch (err) {
 		// Remove uploaded files
 		for (const key of uploadedKeys) {
-			s3client.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: key })).catch();
+			getS3Client()
+				.send(new DeleteObjectCommand({ Bucket: runtimeConfig.s3.bucket, Key: key }))
+				.catch();
 		}
 		throw err;
 	}
@@ -236,13 +290,18 @@ export async function deletePicture(pictureId: Picture['_id']) {
 	}
 
 	for (const format of res.value.storage.formats) {
-		await s3client
-			.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: format.key }))
+		await getS3Client()
+			.send(new DeleteObjectCommand({ Bucket: runtimeConfig.s3.bucket, Key: format.key }))
 			.catch(console.error);
 	}
 
-	await s3client
-		.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: res.value.storage.original.key }))
+	await getS3Client()
+		.send(
+			new DeleteObjectCommand({
+				Bucket: runtimeConfig.s3.bucket,
+				Key: res.value.storage.original.key
+			})
+		)
 		.catch(console.error);
 }
 

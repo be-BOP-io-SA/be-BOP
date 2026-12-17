@@ -1,14 +1,15 @@
-import { SMTP_USER } from '$env/static/private';
+import { SMTP_USER } from '$lib/server/env-config';
 import { collections } from '$lib/server/database';
 import { queueEmail } from '$lib/server/email';
-import { zodNpub } from '$lib/server/nostr';
+import { validateEmailOrNpub } from '$lib/server/nostr';
+import { CONTACT_MODES } from '$lib/types/ContactMode';
 import { rateLimit } from '$lib/server/rateLimit';
 import { runtimeConfig } from '$lib/server/runtime-config';
-import { error } from '@sveltejs/kit';
+import { error, fail } from '@sveltejs/kit';
 import { format } from 'date-fns';
 import { ObjectId } from 'mongodb';
 import { Kind } from 'nostr-tools';
-import { z } from 'zod';
+import { hideRsvpTargets } from '$lib/server/schedule';
 
 export const load = async ({ params }) => {
 	const schedule = await collections.schedules.findOne({ _id: params.id });
@@ -21,7 +22,7 @@ export const load = async ({ params }) => {
 		.sort({ createdAt: 1 })
 		.toArray();
 	return {
-		schedule,
+		schedule: hideRsvpTargets(schedule),
 		pictures
 	};
 };
@@ -39,13 +40,12 @@ export const actions = {
 
 		const data = await request.formData();
 
-		const { address } = z
-			.object({
-				address: z.union([z.string().email(), zodNpub()])
-			})
-			.parse({
-				address: data.get('address')
-			});
+		// An RSVP accepts an email or an npub whatever the shop's contact modes
+		const result = validateEmailOrNpub(data.get('address'), CONTACT_MODES);
+		if ('error' in result) {
+			return fail(400, { error: result.error });
+		}
+		const address = result.address;
 		rateLimit(locals.clientIp, 'email', 5, { minutes: 5 });
 
 		if (eventSchedule.rsvp && eventSchedule.rsvp.target.includes('@')) {

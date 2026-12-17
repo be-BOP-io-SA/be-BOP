@@ -4,12 +4,19 @@
 	import IconUpArrow from '~icons/ant-design/arrow-up-outlined';
 	import IconDownArrow from '~icons/ant-design/arrow-down-outlined';
 
-	import { CURRENCIES } from '$lib/types/Currency';
+	import { sortCurrencies, currenciesToSelectOptions } from '$lib/types/Currency';
+	import { ORDER_PAYMENT_STATUSES } from '$lib/types/Order';
+	import { DELAY_MULTIPLIERS } from '$lib/utils/delayMultipliers';
+	import { typedInclude } from '$lib/utils/typedIncludes';
 	import { formatDistance } from 'date-fns';
 	import { exchangeRate } from '$lib/stores/exchangeRate';
 	import { useI18n } from '$lib/i18n.js';
+	import CurrencyLabel from '$lib/components/CurrencyLabel.svelte';
 	import IconInfo from '$lib/components/icons/IconInfo.svelte';
+	import { SUBSCRIPTION_DURATIONS } from '$lib/types/SubscriptionDuration';
 	import MultiSelect from 'svelte-multiselect';
+	import Select from 'svelte-select';
+	import ProcessorSelector from '$lib/components/ProcessorSelector.svelte';
 	export let data;
 	export let form;
 
@@ -18,71 +25,212 @@
 	let priceReferenceCurrency = data.currencies.priceReference;
 	let hasCartLimitProductLine = !!data.cartMaxSeparateItems;
 	let hasPhysicalCartMinAmount = !!data.physicalCartMinAmount;
+
+	let dataCleanupOnExpire = data.dataCleanup.onOrderExpireOrCancel;
+	let dataCleanupManual = data.dataCleanup.allowUserManualCleanup;
+	let dataCleanupScheduled = data.dataCleanup.scheduled.enabled;
+	const storedSeconds = data.dataCleanup.scheduled.delaySeconds;
+	const defaultUnit =
+		Object.entries(DELAY_MULTIPLIERS)
+			.reverse()
+			.find(([, mult]) => storedSeconds > 0 && storedSeconds % mult === 0)?.[0] ?? 'days';
+	let cleanupDelayUnit = storedSeconds > 0 ? defaultUnit : 'years';
+	let cleanupDelayValue =
+		storedSeconds > 0 ? storedSeconds / (DELAY_MULTIPLIERS[defaultUnit] ?? 86400) : 2;
+	let cleanupStatuses = data.dataCleanup.scheduled.orderStatuses;
+
+	// Currency options for Select components (sorted: BTC/SAT → fiat A-Z)
+	// Exclude SAT for main/secondary/accounting
+	const sortedCurrencies = sortCurrencies();
+	const currenciesWithoutSat = currenciesToSelectOptions(
+		sortedCurrencies.filter((c) => c !== 'SAT')
+	);
+	const allCurrenciesOptions = currenciesToSelectOptions(sortedCurrencies);
+
+	// Selected values for Select components
+	let selectedMainCurrency =
+		currenciesWithoutSat.find((c) => c.value === data.currencies.main) || null;
+	let selectedSecondaryCurrency = data.currencies.secondary
+		? currenciesWithoutSat.find((c) => c.value === data.currencies.secondary)
+		: null;
+	let selectedPriceReferenceCurrency =
+		allCurrenciesOptions.find((c) => c.value === data.currencies.priceReference) || null;
+	let selectedAccountingCurrency = data.accountingCurrency
+		? currenciesWithoutSat.find((c) => c.value === data.accountingCurrency)
+		: null;
+
+	$: priceReferenceCurrency =
+		selectedPriceReferenceCurrency?.value || data.currencies.priceReference;
 	async function onOverwrite(event: Event) {
-		if (!confirm('Do you want to overwrite current product currencies with this one?')) {
+		if (!confirm(t('admin.config.overwriteCurrencyConfirm'))) {
 			event.preventDefault();
+		}
+	}
+
+	// Snapshot initial auto-clean control values so confirmUpdate only triggers when the
+	// admin actually modified an auto-clean field (issue #2604).
+	const initialAutoclean = {
+		onOrderExpireOrCancel: dataCleanupOnExpire,
+		allowUserManualCleanup: dataCleanupManual,
+		scheduledEnabled: dataCleanupScheduled,
+		delayValue: cleanupDelayValue,
+		delayUnit: cleanupDelayUnit,
+		orderStatuses: [...cleanupStatuses].sort().join(',')
+	};
+
+	function autocleanChanged(currentStatuses: string[]) {
+		if (dataCleanupOnExpire !== initialAutoclean.onOrderExpireOrCancel) {
+			return true;
+		}
+		if (dataCleanupManual !== initialAutoclean.allowUserManualCleanup) {
+			return true;
+		}
+		if (dataCleanupScheduled !== initialAutoclean.scheduledEnabled) {
+			return true;
+		}
+		if (cleanupDelayValue !== initialAutoclean.delayValue) {
+			return true;
+		}
+		if (cleanupDelayUnit !== initialAutoclean.delayUnit) {
+			return true;
+		}
+		// Status checkboxes only render when scheduled is on; if it's off both initially
+		// and now, currentStatuses is always [] (DOM-empty) and would falsely mismatch a
+		// stale non-empty initialAutoclean.orderStatuses.
+		if (
+			(initialAutoclean.scheduledEnabled || dataCleanupScheduled) &&
+			currentStatuses.slice().sort().join(',') !== initialAutoclean.orderStatuses
+		) {
+			return true;
+		}
+		return false;
+	}
+
+	function confirmUpdate(e: Event) {
+		const formData = new FormData(e.target as HTMLFormElement);
+		const statuses = formData.getAll('dataCleanup.scheduled.orderStatuses').map(String);
+		if (!autocleanChanged(statuses)) {
+			return;
+		}
+		const dangerous = dataCleanupScheduled && cleanupDelayValue > 0 && statuses.length > 0;
+		let message: string;
+		if (dangerous) {
+			const multiplier = DELAY_MULTIPLIERS[cleanupDelayUnit] ?? 86400;
+			const cutoffDate = new Date(Date.now() - cleanupDelayValue * multiplier * 1000);
+			message = t('admin.config.autocleanDangerousConfirm', {
+				statuses: statuses.join(', '),
+				date: cutoffDate.toLocaleDateString($locale)
+			});
+		} else {
+			message = t('admin.config.autocleanModifiedConfirm');
+		}
+		if (!confirm(message)) {
+			e.preventDefault();
 		}
 	}
 
 	let allPaymentMethods = data.allPaymentMethods;
 
-	const { countryName, sortedCountryCodes, locale, t } = useI18n();
+	const { countryName, sortedCountryCodes, locale, t, te, formatDistanceLocale } = useI18n();
 	let selectedContactMode =
 		data.contactModes?.map((contact) => ({
 			value: contact,
 			label: ['email', 'nostr'].find((cont) => cont === contact) ?? contact
 		})) ?? [];
+
+	// Who serves each method comes from the server, which asks the registry. This page used to
+	// keep three hand-written copies of that map, and three more of the links below.
+	const processorsFor = (method: 'card' | 'bitcoin' | 'lightning') =>
+		data.processorsByMethod[method] ?? [];
+
+	const availableProcessors = (method: 'card' | 'bitcoin' | 'lightning') =>
+		processorsFor(method)
+			.filter((p) => p.configured)
+			.map((p) => p.slug);
+
+	// A processor label is also its admin nav entry, so it reads the nav's derived key.
+	const processorName = (label: string) => {
+		const slug = label
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, '-')
+			.replace(/^-+|-+$/g, '');
+		return te(`admin.nav.link.${slug}`) ? t(`admin.nav.link.${slug}`) : label;
+	};
+
+	const configLinks = (method: 'card' | 'bitcoin' | 'lightning') =>
+		processorsFor(method).map((p) => ({
+			href: p.hasSettingsPage ? `${data.adminPrefix}/${p.slug}` : '#',
+			name: p.hasSettingsPage
+				? processorName(p.label)
+				: t('admin.config.processorViaEnvVars', { processor: processorName(p.label) })
+		}));
+
+	const availableCardProcessors = availableProcessors('card');
+	const availableBitcoinProcessors = availableProcessors('bitcoin');
+	const availableLightningProcessors = availableProcessors('lightning');
+
+	// Reactive local state for live preview
+	let selectedCardProcessor = data.preferredProcessorCard;
+	let selectedBitcoinProcessor = data.preferredProcessorBitcoin;
+	let selectedLightningProcessor = data.preferredProcessorLightning;
 </script>
 
-<h1 class="text-3xl">General settings</h1>
+<h1 class="text-3xl">{t('admin.config.generalSettingsTitle')}</h1>
 
 {#if form?.success}
 	<div class="alert alert-success">{form.success}</div>
 {/if}
 
-<a href="{data.adminPrefix}/config/delivery" class="underline">Deliver fees</a>
+<a href="{data.adminPrefix}/config/delivery" class="underline"
+	>{t('admin.config.deliverFeesLink')}</a
+>
 
 <form method="post" id="overwrite" action="?/overwriteCurrency" on:submit={onOverwrite} use:enhance>
 	<input type="hidden" value={priceReferenceCurrency} name="priceReferenceCurrency" />
 </form>
 
-<form method="post" action="?/update" class="flex flex-col gap-6">
-	<h2 class="text-2xl">Currencies</h2>
+<form method="post" action="?/update" class="flex flex-col gap-6" on:submit={confirmUpdate}>
+	<h2 class="text-2xl">{t('admin.config.currencies')}</h2>
 	<label class="form-label">
-		Main currency
-		<select name="mainCurrency" class="form-input max-w-[25rem]">
-			{#each CURRENCIES.filter((c) => c !== 'SAT') as currency}
-				<option value={currency} selected={data.currencies.main === currency}>{currency}</option>
-			{/each}
-		</select>
+		<CurrencyLabel label={t('admin.config.mainCurrency')} />
+		<Select
+			items={currenciesWithoutSat}
+			searchable={true}
+			clearable={false}
+			bind:value={selectedMainCurrency}
+			class="form-input max-w-[25rem]"
+		/>
+		<input type="hidden" name="mainCurrency" value={selectedMainCurrency?.value || ''} />
 	</label>
 
 	<label class="form-label">
-		Secondary currency
-		<select name="secondaryCurrency" class="form-input max-w-[25rem]">
-			<option value="" selected={!data.currencies.secondary} />
-			{#each CURRENCIES.filter((c) => c !== 'SAT') as currency}
-				<option value={currency} selected={data.currencies.secondary === currency}>
-					{currency}
-				</option>
-			{/each}
-		</select>
+		<CurrencyLabel label={t('admin.config.secondaryCurrency')} />
+		<Select
+			items={currenciesWithoutSat}
+			searchable={true}
+			clearable={true}
+			placeholder={t('admin.config.selectCurrency')}
+			bind:value={selectedSecondaryCurrency}
+			class="form-input max-w-[25rem]"
+		/>
+		<input type="hidden" name="secondaryCurrency" value={selectedSecondaryCurrency?.value || ''} />
 	</label>
 
 	<label class="form-label">
-		Price reference currency (to avoid exchange rate fluctuations)
+		<CurrencyLabel label={t('admin.config.priceReferenceCurrency')} />
 		<div class="flex gap-2">
-			<select
-				name="priceReferenceCurrency"
-				bind:value={priceReferenceCurrency}
+			<Select
+				items={allCurrenciesOptions}
+				searchable={true}
+				clearable={false}
+				bind:value={selectedPriceReferenceCurrency}
 				class="form-input max-w-[25rem]"
-			>
-				{#each CURRENCIES as currency}
-					<option value={currency}>
-						{currency}
-					</option>
-				{/each}
-			</select>
+			/>
+			<input
+				type="hidden"
+				name="priceReferenceCurrency"
+				value={selectedPriceReferenceCurrency?.value || ''}
+			/>
 			<button type="submit" class="btn btn-red self-start" form="overwrite">
 				<IconRefresh />
 			</button>
@@ -90,23 +238,28 @@
 	</label>
 
 	<label class="form-label">
-		Accounting currency
-		<select name="accountingCurrency" class="form-input max-w-[25rem]">
-			<option value="" selected={!data.accountingCurrency} />
-			{#each CURRENCIES.filter((c) => c !== 'SAT') as currency}
-				<option value={currency} selected={data.accountingCurrency === currency}>
-					{currency}
-				</option>
-			{/each}
-		</select>
+		<CurrencyLabel label={t('admin.config.accountingCurrency')} />
+		<Select
+			items={currenciesWithoutSat}
+			searchable={true}
+			clearable={true}
+			placeholder={t('admin.config.selectCurrency')}
+			bind:value={selectedAccountingCurrency}
+			class="form-input max-w-[25rem]"
+		/>
+		<input
+			type="hidden"
+			name="accountingCurrency"
+			value={selectedAccountingCurrency?.value || ''}
+		/>
 		<p class="text-sm">
-			Payment amounts will also be stored in this currency. Useful for a full-crypto shop but you
-			still want to keep track of fiat values at time of payment.
+			{t('admin.config.accountingCurrencyHint')}
 		</p>
 	</label>
 
 	<div class="flex items-center gap-2">
-		Exchange Rate <div
+		{t('admin.config.exchangeRate')}
+		<div
 			class="contents"
 			title={Object.entries($exchangeRate)
 				.map(([k, v]) => `1 BTC = ${v.toLocaleString($locale)} ${k}`)
@@ -115,10 +268,9 @@
 			<IconInfo class="cursor-pointer"></IconInfo>
 		</div>
 	</div>
-	<h2 class="text-2xl">Notifications</h2>
-	<!-- svelte-ignore a11y-label-has-associated-control -->
+	<h2 class="text-2xl">{t('admin.config.notifications')}</h2>
 	<label class="form-label">
-		Contact Modes
+		{t('admin.config.contactModes')}
 		<MultiSelect
 			--sms-options-bg="var(--body-mainPlan-backgroundColor)"
 			options={['email', 'nostr'].map((contact) => ({
@@ -139,9 +291,9 @@
 			class="form-checkbox"
 			checked={data.contactModesForceOption}
 		/>
-		Force option display (email even if smtp config is not done, npub even if nsec config is not done)
+		{t('admin.config.forceOptionDisplay')}
 	</label>
-	<h2 class="text-2xl">Cart</h2>
+	<h2 class="text-2xl">{t('admin.config.cart')}</h2>
 
 	<label class="checkbox-label">
 		<input
@@ -150,7 +302,7 @@
 			class="form-checkbox"
 			checked={data.cartPreviewInteractive}
 		/>
-		Make cart preview interactive
+		{t('admin.config.cartPreviewInteractive')}
 	</label>
 	<label class="checkbox-label">
 		<input
@@ -159,9 +311,22 @@
 			class="form-checkbox"
 			checked={data.removePopinProductPrice}
 		/>
-		Remove product price on pop-in when adding to Cart
+		{t('admin.config.removePopinProductPrice')}
 	</label>
-	<h2 class="text-2xl">Checkout</h2>
+	<label class="checkbox-label">
+		<input
+			type="checkbox"
+			name="allowCartFromUrl"
+			class="form-checkbox"
+			checked={data.allowCartFromUrl}
+		/>
+		{t('admin.config.allowCartFromUrl')}
+	</label>
+	<h2 class="text-2xl">{t('admin.config.checkout')}</h2>
+
+	<a href="{data.adminPrefix}/config/checkout-fields" class="underline">
+		{t('admin.config.setCheckoutAdditionalFields')}
+	</a>
 
 	<label class="checkbox-label">
 		<input
@@ -170,7 +335,7 @@
 			class="form-checkbox"
 			checked={data.checkoutButtonOnProductPage}
 		/>
-		Show "checkout" button on product page
+		{t('admin.config.showCheckoutButtonOnProductPage')}
 	</label>
 
 	<label class="checkbox-label">
@@ -180,7 +345,7 @@
 			class="form-checkbox"
 			checked={data.displayNewsletterCommercialProspection}
 		/>
-		Display newsletter + commercial prospection option (disabled by default)
+		{t('admin.config.displayNewsletterCommercialProspection')}
 	</label>
 	<label class="checkbox-label">
 		<input
@@ -189,7 +354,7 @@
 			class="form-checkbox"
 			checked={data.collectIPOnDeliverylessOrders}
 		/>
-		Request IP collection on deliveryless order
+		{t('admin.config.requestIpCollectionOnDeliverylessOrder')}
 	</label>
 
 	<label class="checkbox-label">
@@ -199,12 +364,12 @@
 			class="form-checkbox"
 			checked={data.isBillingAddressMandatory}
 		/>
-		Mandatory billing address
+		{t('admin.config.mandatoryBillingAddress')}
 	</label>
 
 	<label class="checkbox-label">
 		<input type="checkbox" name="noProBilling" class="form-checkbox" checked={data.noProBilling} />
-		Only allow non-business customers (no pro-billing option)
+		{t('admin.config.onlyAllowNonBusinessCustomers')}
 	</label>
 
 	<label class="checkbox-label">
@@ -214,12 +379,12 @@
 			class="form-checkbox"
 			bind:checked={hasCartLimitProductLine}
 		/>
-		Limit product line per cart (for law purpose and small business )
+		{t('admin.config.limitProductLinePerCart')}
 	</label>
 
 	{#if hasCartLimitProductLine}
 		<label class="form-label">
-			Set maximum product line per cart (minimum 1)
+			{t('admin.config.setMaximumProductLinePerCart')}
 			<input
 				type="number"
 				name="cartMaxSeparateItems"
@@ -236,7 +401,7 @@
 			class="form-checkbox"
 			checked={data.defaultOnLocation}
 		/>
-		Default enable "this is a fully-paid on-location physical order"
+		{t('admin.config.defaultEnableOnLocationOrder')}
 	</label>
 	<label class="checkbox-label">
 		<input
@@ -245,7 +410,7 @@
 			class="form-checkbox"
 			checked={data.removeBebopLogoPOS}
 		/>
-		Remove be-BOP logo from POS QR code
+		{t('admin.config.removeBebopLogoFromPos')}
 	</label>
 	<label class="checkbox-label">
 		<input
@@ -254,12 +419,12 @@
 			class="form-checkbox"
 			bind:checked={hasPhysicalCartMinAmount}
 		/>
-		Minimum cart amount for cart with physical
+		{t('admin.config.minCartAmountForPhysical')}
 	</label>
 
 	{#if hasPhysicalCartMinAmount}
 		<label class="form-label">
-			Set minimum cart amount for cart with physical (en {data.currencies.main})
+			{t('admin.config.setPhysicalCartMinAmount', { currency: data.currencies.main })}
 			<input
 				type="number"
 				name="physicalCartMinAmount"
@@ -269,7 +434,18 @@
 			/>
 		</label>
 	{/if}
-	<h2 class="text-2xl">Order</h2>
+	<h2 class="text-2xl">{t('admin.config.products')}</h2>
+	<label class="checkbox-label">
+		<input
+			type="checkbox"
+			name="priceHistoryEnabled"
+			class="form-checkbox"
+			checked={data.priceHistoryEnabled}
+		/>
+		{t('admin.config.enablePriceHistory')}
+	</label>
+
+	<h2 class="text-2xl">{t('admin.config.order')}</h2>
 	<label class="checkbox-label">
 		<input
 			type="checkbox"
@@ -277,7 +453,7 @@
 			class="form-checkbox"
 			checked={data.hideCreditCardQrCode}
 		/>
-		Don't display order URL qr code on order paid with credit card
+		{t('admin.config.hideCreditCardQrCode')}
 	</label>
 	<label class="checkbox-label">
 		<input
@@ -286,11 +462,13 @@
 			class="form-checkbox"
 			checked={data.overwriteCreditCardSvgColor}
 		/>
-		Overwrite credit card payment processor SVG color with custom color
+		{t('admin.config.overwriteCreditCardSvgColor')}
 	</label>
 	<p>
-		Target color can be changed in <a href="/admin/theme" class="underline">theme</a>("Order" then
-		"Credit card svg fill color" in theme)
+		{t('admin.config.targetColorChangeIn')}
+		<a href="/admin/theme" class="underline">{t('admin.config.theme')}</a>{t(
+			'admin.config.themeOrderHint'
+		)}
 	</p>
 	<label class="checkbox-label">
 		<input
@@ -299,7 +477,7 @@
 			class="form-checkbox"
 			checked={data.hideShopBankOnReceipt}
 		/>
-		Don't display shop bank account information on receipt
+		{t('admin.config.hideShopBankOnReceipt')}
 	</label>
 	<label class="checkbox-label">
 		<input
@@ -308,17 +486,17 @@
 			class="form-checkbox"
 			checked={data.hideShopBankOnTicket}
 		/>
-		Don't display shop bank account information on ticket
+		{t('admin.config.hideShopBankOnTicket')}
 	</label>
-	<h2 class="text-2xl">VAT</h2>
+	<h2 class="text-2xl">{t('admin.config.vat')}</h2>
 
 	<label class="checkbox-label">
 		<input type="checkbox" name="vatExempted" class="form-checkbox" bind:checked={vatExempted} />
-		Disable VAT for my be-BOP
+		{t('admin.config.disableVat')}
 	</label>
 	{#if vatExempted}
 		<label class="form-label">
-			VAT exemption reason (appears on the invoice)
+			{t('admin.config.vatExemptionReason')}
 
 			<input
 				type="text"
@@ -335,7 +513,7 @@
 				class="form-checkbox"
 				bind:checked={vatSingleCountry}
 			/>
-			Use VAT rate from seller's country
+			{t('admin.config.useVatRateFromSellerCountry')}
 		</label>
 		<label class="checkbox-label">
 			<input
@@ -344,7 +522,7 @@
 				class="form-checkbox"
 				bind:checked={data.vatNullOutsideSellerCountry}
 			/>
-			Make VAT = 0% for deliveries outside seller's country
+			{t('admin.config.vatZeroOutsideSellerCountry')}
 		</label>
 		<label class="checkbox-label">
 			<input
@@ -353,10 +531,10 @@
 				class="form-checkbox"
 				bind:checked={data.displayVatIncludedInProduct}
 			/>
-			Display VAT included estimated price in product page
+			{t('admin.config.displayVatIncludedInProduct')}
 		</label>
 		<label class="form-label">
-			Seller's country for VAT purposes
+			{t('admin.config.sellerCountryForVat')}
 			<select name="vatCountry" class="form-input">
 				{#each sortedCountryCodes() as countryCode}
 					<option value={countryCode} selected={data.vatCountry === countryCode}>
@@ -367,11 +545,16 @@
 		</label>
 	{/if}
 
-	<a href="{data.adminPrefix}/config/vat" class="underline">Manage custom VAT rates</a>
+	<a href="{data.adminPrefix}/config/vat" class="underline"
+		>{t('admin.config.manageCustomVatRates')}</a
+	>
 
-	<h2 class="text-2xl">Payment methods</h2>
+	<h2 class="text-2xl">{t('admin.config.paymentMethods')}</h2>
 
-	<div class="grid gap-4" style="grid-template-columns: max-content max-content max-content;">
+	<div
+		class="grid gap-4"
+		style="grid-template-columns: minmax(0, max-content) max-content max-content;"
+	>
 		{#each allPaymentMethods as paymentMethod, i (paymentMethod)}
 			<label class="checkbox-label">
 				<input
@@ -382,11 +565,11 @@
 					checked={!data.disabledPaymentMethods.includes(paymentMethod)}
 				/>
 				{t('checkout.paymentMethod.' + paymentMethod)}
-				{paymentMethod === 'point-of-sale' ? ' (only for users with POS role)' : ''}
+				{paymentMethod === 'point-of-sale' ? t('admin.config.onlyForPosRole') : ''}
 			</label>
 			<button
 				type="button"
-				title="Move down"
+				title={t('admin.config.moveDown')}
 				class:invisible={i === allPaymentMethods.length - 1}
 				on:click={() => {
 					allPaymentMethods = [
@@ -401,7 +584,7 @@
 			</button>
 			<button
 				type="button"
-				title="Move up"
+				title={t('admin.config.moveUp')}
 				class:invisible={i === 0}
 				on:click={() => {
 					allPaymentMethods = [
@@ -417,21 +600,59 @@
 		{/each}
 	</div>
 
-	<h2 class="text-2xl">Timing</h2>
+	<a href="{data.adminPrefix}/custom-payments" class="underline">{t('customPaymentMethod.title')}</a
+	>
+
+	<h2 class="text-2xl">{t('admin.config.paymentProcessorPreferences')}</h2>
+	<p class="text-sm mb-4">
+		{t('admin.config.paymentProcessorPreferencesHint')}
+	</p>
+
+	<ProcessorSelector
+		label={t('admin.config.preferredCardProcessor')}
+		name="preferredProcessorCard"
+		availableProcessors={availableCardProcessors}
+		bind:selectedProcessor={selectedCardProcessor}
+		preferredProcessor={data.preferredProcessorCard}
+		configLinks={configLinks('card')}
+	/>
+
+	<ProcessorSelector
+		label={t('admin.config.preferredBitcoinProcessor')}
+		name="preferredProcessorBitcoin"
+		availableProcessors={availableBitcoinProcessors}
+		bind:selectedProcessor={selectedBitcoinProcessor}
+		preferredProcessor={data.preferredProcessorBitcoin}
+		configLinks={configLinks('bitcoin')}
+	/>
+
+	<ProcessorSelector
+		label={t('admin.config.preferredLightningProcessor')}
+		name="preferredProcessorLightning"
+		availableProcessors={availableLightningProcessors}
+		bind:selectedProcessor={selectedLightningProcessor}
+		preferredProcessor={data.preferredProcessorLightning}
+		configLinks={configLinks('lightning')}
+	/>
+
+	<h2 class="text-2xl">{t('admin.config.timing')}</h2>
 	<label class="form-label">
-		Subscription duration
+		{t('admin.config.defaultSubscriptionDuration')}
 		<select
 			name="subscriptionDuration"
-			class="form-input max-w-[25rem]"
 			value={data.subscriptionDuration}
+			class="form-input max-w-[25rem]"
 		>
-			{#each ['month', 'day', 'hour'] as duration}
+			{#each SUBSCRIPTION_DURATIONS as duration}
 				<option value={duration}>{duration}</option>
 			{/each}
 		</select>
+		<p class="text-sm">
+			{t('admin.config.subscriptionDurationHint')}
+		</p>
 	</label>
 	<label class="form-label">
-		Subscription reminder
+		{t('admin.config.subscriptionReminder')}
 		<select
 			name="subscriptionReminderSeconds"
 			value={data.subscriptionReminderSeconds}
@@ -439,14 +660,16 @@
 		>
 			{#each [86400 * 7, 86400 * 3, 86400, 3600, 5 * 60] as seconds}
 				<option value={seconds}
-					>{formatDistance(0, seconds * 1000)} before the end of the subscription</option
+					>{t('admin.config.beforeEndOfSubscription', {
+						duration: formatDistance(0, seconds * 1000, { locale: formatDistanceLocale() })
+					})}</option
 				>
 			{/each}
 		</select>
 	</label>
 
 	<div class="form-label">
-		Confirmation blocks
+		{t('admin.config.confirmationBlocks')}
 
 		<input
 			type="number"
@@ -474,13 +697,13 @@
 		</div>
 
 		<a href="{data.adminPrefix}/config/confirmation-threshold" class="underline">
-			Manage confirmation thresholds
+			{t('admin.config.manageConfirmationThresholds')}
 		</a>
-		<p class="text-sm">You can set a different number of confirmations for different amounts.</p>
+		<p class="text-sm">{t('admin.config.confirmationThresholdsHint')}</p>
 	</div>
 
 	<label class="form-label">
-		Set desired timeout for payment (in minutes)
+		{t('admin.config.setPaymentTimeoutMinutes')}
 		<input
 			type="number"
 			min="0"
@@ -491,7 +714,7 @@
 		/>
 	</label>
 	<label class="form-label">
-		How much time a cart reserves the stock (in minutes)
+		{t('admin.config.cartReserveStockMinutes')}
 		<input
 			type="number"
 			min="0"
@@ -500,18 +723,21 @@
 			class="form-input max-w-[25rem]"
 			value={data.reserveStockInMinutes}
 		/>
-		<p class="text-sm">The cart's reservation is extended each time the cart is updated.</p>
+		<p class="text-sm">{t('admin.config.cartReservationExtendedHint')}</p>
 	</label>
-	<h2 class="text-2xl">Admin</h2>
-	<p>Configured site URL: <a href={data.origin} class="body-hyperlink">{data.origin}</a></p>
+	<h2 class="text-2xl">{t('admin.config.admin')}</h2>
+	<p>
+		{t('admin.config.configuredSiteUrl')}
+		<a href={data.origin} class="body-hyperlink">{data.origin}</a>
+	</p>
 
 	<label class="checkbox-label">
 		<input type="checkbox" name="discovery" class="form-checkbox" checked={data.discovery} />
-		Allow users to access list of all products (through NostR for example)
+		{t('admin.config.allowProductListAccess')}
 	</label>
 
 	<label class="form-label">
-		Admin hash
+		{t('admin.config.adminHash')}
 
 		<input
 			type="text"
@@ -522,7 +748,7 @@
 			pattern="[a-zA-Z0-9]+"
 		/>
 		<p class="text-sm">
-			This will change the admin url to
+			{t('admin.config.adminHashHint')}
 			<kbd class="px-2 py-1.5 text-xs font-semibold bg-gray-100 border border-gray-200 rounded-lg">
 				/admin-[hash]
 			</kbd>
@@ -537,8 +763,12 @@
 			checked={data.copyOrderEmailsToAdmin && !!data.sellerIdentity?.contact.email}
 			disabled={!data.sellerIdentity?.contact.email}
 		/>
-		Copy order emails to {data.sellerIdentity?.contact.email || '[no email address]'} (set in
-		<a href="{data.adminPrefix}/identity" class="body-hyperlink underline">identity</a> section)
+		{t('admin.config.copyOrderEmailsTo', {
+			email: data.sellerIdentity?.contact.email || t('admin.config.noEmailAddress')
+		})}
+		<a href="{data.adminPrefix}/identity" class="body-hyperlink underline"
+			>{t('admin.config.identity')}</a
+		>{t('admin.config.identitySectionSuffix')}
 	</label>
 
 	<label class="checkbox-label">
@@ -549,7 +779,7 @@
 			class="form-checkbox"
 			checked={data.disableLanguageSelector}
 		/>
-		Disable language selector
+		{t('admin.config.disableLanguageSelector')}
 	</label>
 	<label class="checkbox-label">
 		<input
@@ -559,7 +789,7 @@
 			class="form-checkbox"
 			checked={data.hideCartInToolbar}
 		/>
-		Hide cart icon in toolbar
+		{t('admin.config.hideCartInToolbar')}
 	</label>
 	<label class="checkbox-label">
 		<input
@@ -568,11 +798,11 @@
 			class="form-checkbox"
 			checked={data.isMaintenance}
 		/>
-		Enable maintenance mode
+		{t('admin.config.enableMaintenanceMode')}
 	</label>
 
 	<label class="form-label">
-		Maintenance IPs, comma-separated
+		{t('admin.config.maintenanceIps')}
 		<input
 			type="text"
 			class="form-input max-w-[25rem]"
@@ -581,34 +811,109 @@
 			value={data.maintenanceIps}
 		/>
 		<p class="text-sm">
-			Your IP is <code class="font-mono bg-link px-[2px] py-[1px] rounded text-white"
-				>{data.ip}</code
-			>
+			{t('admin.config.yourIpIs')}
+			<code class="font-mono bg-link px-[2px] py-[1px] rounded text-white">{data.ip}</code>
 			({countryName(data.countryCode || '-')})
 		</p>
 	</label>
 
 	<p>
-		Create a fullScreen CMS page with "maintenance" slug, to show maintenance page, by following
-		<a href="/admin/cms/new" class="body-hyperlink underline">this link</a>.
+		{t('admin.config.createMaintenancePagePrefix')}
+		<a href="/admin/cms/new" class="body-hyperlink underline">{t('admin.config.thisLink')}</a>.
 	</p>
 
 	<label class="form-label">
-		Analytic script snippet
+		{t('admin.config.analyticsScriptSnippet')}
 		<textarea
 			rows="5"
 			cols="30"
 			class="form-input max-w-[25rem]"
 			name="analyticsScriptSnippet"
-			placeholder="plausible script"
+			placeholder={t('admin.config.analyticsScriptPlaceholder')}
 			value={data.analyticsScriptSnippet}
-		/>
+		></textarea>
 	</label>
-	<input type="submit" value="Update" class="btn body-mainCTA self-start" />
+	<h2 class="text-2xl font-semibold mt-8">{t('admin.config.customerDataCleaning')}</h2>
+	<p class="text-sm text-gray-500 mb-2">
+		{t('admin.config.customerDataCleaningHint')}
+	</p>
+
+	<label class="checkbox-label">
+		<input
+			type="checkbox"
+			name="dataCleanup.onOrderExpireOrCancel"
+			class="form-checkbox"
+			bind:checked={dataCleanupOnExpire}
+		/>
+		{t('admin.config.autoCleanOnExpireOrCancel')}
+	</label>
+	<label class="checkbox-label">
+		<input
+			type="checkbox"
+			name="dataCleanup.allowUserManualCleanup"
+			class="form-checkbox"
+			bind:checked={dataCleanupManual}
+		/>
+		{t('admin.config.allowManualCleanupRequest')}
+	</label>
+	<label class="checkbox-label">
+		<input
+			type="checkbox"
+			name="dataCleanup.scheduled.enabled"
+			class="form-checkbox"
+			bind:checked={dataCleanupScheduled}
+		/>
+		{t('admin.config.enableScheduledCleanup')}
+	</label>
+	{#if dataCleanupScheduled}
+		<label class="form-label">
+			{t('admin.config.cleanupDelay')}
+			<div class="flex gap-2 items-center">
+				<input
+					type="number"
+					min="1"
+					step="1"
+					name="dataCleanup.scheduled.delayValue"
+					bind:value={cleanupDelayValue}
+					class="form-input w-24"
+				/>
+				<select
+					name="dataCleanup.scheduled.delayUnit"
+					bind:value={cleanupDelayUnit}
+					class="form-input"
+				>
+					<option value="hours">{t('admin.config.hours')}</option>
+					<option value="days">{t('admin.config.days')}</option>
+					<option value="weeks">{t('admin.config.weeks')}</option>
+					<option value="months">{t('admin.config.months')}</option>
+					<option value="years">{t('admin.config.years')}</option>
+				</select>
+			</div>
+		</label>
+		<fieldset class="mt-2">
+			<legend class="form-label">{t('admin.config.orderStatusesToClean')}</legend>
+			{#each ORDER_PAYMENT_STATUSES as status}
+				<label class="inline-flex items-center mr-4">
+					<input
+						type="checkbox"
+						name="dataCleanup.scheduled.orderStatuses"
+						value={status}
+						checked={typedInclude(cleanupStatuses, status)}
+						class="form-checkbox"
+					/>
+					<span class="ml-1">{status}</span>
+				</label>
+			{/each}
+		</fieldset>
+	{/if}
+
+	<div>
+		<input type="submit" value={t('admin.action.update')} class="btn body-mainCTA self-start" />
+	</div>
 </form>
 
 <p>
-	IP2Location LITE data available from <a href="https://lite.ip2location.com" class="text-blue">
-		https://lite.ip2location.com
-	</a> is used to determine your country from your IP.
+	{t('admin.config.ip2locationCreditPrefix')}
+	<a href="https://lite.ip2location.com" class="text-blue"> https://lite.ip2location.com </a>
+	{t('admin.config.ip2locationCreditSuffix')}
 </p>

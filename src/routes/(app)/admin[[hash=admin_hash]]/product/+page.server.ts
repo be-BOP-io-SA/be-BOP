@@ -5,28 +5,41 @@ import { set } from '$lib/utils/set';
 import type { Actions } from './$types';
 import { runtimeConfig } from '$lib/server/runtime-config';
 import { pojo } from '$lib/server/pojo';
-import { type Product, PRODUCT_PAGINATION_LIMIT } from '$lib/types/Product';
+import { withWebhookSecretForEditors } from '$lib/server/paid-order-webhook-secret';
+import {
+	type Product,
+	PRODUCT_LIST_ATTRIBUTES,
+	PRODUCT_PAGINATION_LIMIT
+} from '$lib/types/Product';
 import { picturesForProducts } from '$lib/server/picture';
 import type { Filter } from 'mongodb';
 import { escapeForRegex } from '$lib/utils/escapeForRegex';
+import type { Tag } from '$lib/types/Tag';
+import { BOOKABLE_PRODUCT_FILTER } from '$lib/server/product';
 
-export const load = async ({ url }) => {
+const ATTRIBUTE_FILTERS: Record<(typeof PRODUCT_LIST_ATTRIBUTES)[number], Filter<Product>> = {
+	shipping: { shipping: true },
+	standalone: { standalone: true },
+	payWhatYouWant: { payWhatYouWant: true },
+	free: { free: true },
+	isTicket: { isTicket: true },
+	preorder: { preorder: true },
+	isBookingSlot: BOOKABLE_PRODUCT_FILTER
+};
+
+export const load = async ({ url, locals }) => {
 	const querySchema = z.object({
 		skip: z.number({ coerce: true }).int().min(0).optional().default(0),
 		productId: z.string().optional(),
 		productName: z.string().optional(),
 		productType: z.enum(['' as const, ...['resource', 'donation', 'subscription']]).optional(),
-		productAttribute: z
-			.enum([
-				'' as const,
-				...['shipping', 'standalone', 'payWhatYouWant', 'free', 'isTicket', 'preorder']
-			])
-			.optional(),
-		stock: z.enum(['' as const, ...['no-stock-management', 'with-stock', 'no-stock']]).optional()
+		productAttribute: z.enum(['' as const, ...PRODUCT_LIST_ATTRIBUTES]).optional(),
+		stock: z.enum(['' as const, ...['no-stock-management', 'with-stock', 'no-stock']]).optional(),
+		tagId: z.string().optional()
 	});
 	const searchParams = Object.fromEntries(url.searchParams.entries());
 	const result = querySchema.parse(searchParams);
-	const { skip, productId, productName, productType, productAttribute, stock } = result;
+	const { skip, productId, productName, productType, productAttribute, stock, tagId } = result;
 
 	const query: Filter<Product> = {};
 
@@ -43,7 +56,7 @@ export const load = async ({ url }) => {
 	}
 
 	if (productAttribute) {
-		query[productAttribute] = true;
+		Object.assign(query, ATTRIBUTE_FILTERS[productAttribute]);
 	}
 
 	if (stock) {
@@ -60,6 +73,10 @@ export const load = async ({ url }) => {
 		}
 	}
 
+	if (tagId) {
+		query.tagIds = tagId;
+	}
+
 	const products = await collections.products
 		.find(query)
 		.skip(skip)
@@ -68,9 +85,17 @@ export const load = async ({ url }) => {
 		.toArray();
 	const productIds = products.map((product) => product._id);
 
+	const tags = await collections.tags
+		.find({})
+		.project<Pick<Tag, '_id' | 'name'>>({ _id: 1, name: 1 })
+		.toArray();
+
 	return {
-		products: products.map((product) => pojo(product)),
-		pictures: await picturesForProducts(productIds)
+		products: products.map((product) =>
+			pojo(withWebhookSecretForEditors(product, locals.user?.role))
+		),
+		pictures: await picturesForProducts(productIds),
+		tags: tags.map((tag) => pojo(tag))
 	};
 };
 

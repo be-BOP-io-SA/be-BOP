@@ -1,0 +1,105 @@
+:root {
+	--touchScreen-category-fontFamily: Outfit;
+	--touchScreen-product-cta-fontFamily: Outfit;
+	--touchScreen-product-secondaryCTA-fontFamily: Outfit;
+	--touchScreen-ticket-menu-fontFamily: Outfit;
+	--touchScreen-action-cta-fontFamily: Outfit;
+	--touchScreen-action-secondaryCTA-fontFamily: Outfit;
+	--touchScreen-category-cta-backgroundColor: #310d40;
+	--touchScreen-category-cta-color: white;
+	--touchScreen-product-cta-backgroundColor: #ab47a5;
+	--touchScreen-product-cta-color: black;
+	--touchScreen-product-secondaryCTA-backgroundColor: #ffffff;
+	--touchScreen-product-secondaryCTA-color: #000000;
+	--touchScreen-ticket-menu-backgroundColor: #b6b6b6;
+	--touchScreen-ticket-menu-color: black;
+	--touchScreen-action-cta-backgroundColor: #310d40;
+	--touchScreen-action-cta-color: white;
+	--touchScreen-action-secondaryCTA-backgroundColor: #ab47a5;
+	--touchScreen-action-secondaryCTA-color: white;
+	--touchScreen-action-cancel-backgroundColor: #1a4876;
+	--touchScreen-action-delete-backgroundColor: #ee0000;
+}
+.touchScreen-category-cta {
+	font-family: var(--touchScreen-category-fontFamily);
+	background-color: var(--touchScreen-category-cta-backgroundColor);
+	color: var(--touchScreen-category-cta-color);
+	padding-top: 0.25em;
+	padding-bottom: 0.25em;
+}
+.touchScreen-product-cta {
+	font-family: var(--touchScreen-product-cta-fontFamily);
+	background-color: var(--touchScreen-product-cta-backgroundColor);
+	color: var(--touchScreen-product-cta-color);
+}
+.touchScreen-product-secondaryCTA {
+	font-family: var(--touchScreen-product-secondaryCTA-fontFamily);
+	background-color: var(--touchScreen-product-secondaryCTA-backgroundColor);
+	color: var(--touchScreen-product-secondaryCTA-color);
+}
+.touchScreen-ticket-menu {
+	font-family: var(--touchScreen-ticket-menu-fontFamily);
+	background-color: var(--touchScreen-ticket-menu-backgroundColor);
+	color: var(--touchScreen-ticket-menu-color);
+}
+.touchScreen-action-cta {
+	font-family: var(--touchScreen-action-cta-fontFamily);
+	background-color: var(--touchScreen-action-cta-backgroundColor);
+	color: var(--touchScreen-action-cta-color);
+}
+.touchScreen-action-secondaryCTA {
+	font-family: var(--touchScreen-action-secondaryCTA-fontFamily);
+	background-color: var(--touchScreen-action-secondaryCTA-backgroundColor);
+	color: var(--touchScreen-action-secondaryCTA-color);
+}
+.touchScreen-action-cancel {
+	background-color: var(--touchScreen-action-cancel-backgroundColor);
+}
+.touchScreen-action-delete {
+	background-color: var(--touchScreen-action-delete-backgroundColor);
+}
+.touchScreen-product-cta h2 {
+	font-size: 24px !important;
+}
+
+.pos-mobile .touchScreen-product-cta h2 {
+	font-size: 22px !important;
+}
+
+/* Mobile panel toggle buttons: hidden by default, visible when .pos-mobile */
+.mobile-panel-toggle {
+	display: none;
+	position: absolute;
+	top: 50%;
+	transform: translateY(-50%);
+	background-color: #4a5568;
+	color: white;
+	padding: 1rem 0.5rem;
+	font-size: 1.5rem;
+	z-index: 10;
+	border: none;
+	cursor: pointer;
+}
+
+.pos-mobile .mobile-panel-toggle {
+	display: block;
+}
+
+.mobile-panel-toggle-left {
+	left: 0;
+	border-radius: 0 0.5rem 0.5rem 0;
+}
+
+.mobile-panel-toggle-right {
+	right: 0;
+	border-radius: 0.5rem 0 0 0.5rem;
+}
+
+/* Line clamp for product names */
+.line-clamp-2 {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}

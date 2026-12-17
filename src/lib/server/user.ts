@@ -20,7 +20,14 @@ export async function createSuperAdminUserInDb(login: string, password: string) 
 		throw error(400, 'Password too short');
 	}
 
-	if (await checkPasswordPwnedTimes(password)) {
+	const pwnedTimes = await checkPasswordPwnedTimes(password);
+	if (pwnedTimes === null) {
+		// HP-2026-08-13 (review #2715) : fail-closed — never create a
+		// super-admin with a password whose breach status could not be
+		// verified (HIBP API unreachable).
+		throw error(503, 'Password breach check unavailable, please retry later');
+	}
+	if (pwnedTimes) {
 		throw error(400, 'Password has been pwned');
 	}
 
@@ -55,28 +62,56 @@ export async function createSuperAdminUserInDb(login: string, password: string) 
 }
 
 export function userIdentifier(locals: App.Locals): UserIdentifier {
+	// Only an attested address may pull up a customer's carts and orders — an unverified one
+	// would let anyone claiming it at their provider read someone else's data. Those sessions
+	// still match on `ssoIds`.
+	const secondaryEmails = locals.sso?.flatMap((sso) =>
+		sso.email && sso.emailVerified ? [sso.email] : []
+	);
 	return {
-		ssoIds: locals.sso?.map((sso) => sso.id),
+		ssoIds: locals.sso?.map((sso) => `${sso.provider}:${sso.id}`),
 		userId: locals.user?._id,
 		email: locals.email,
+		secondaryEmails,
 		npub: locals.npub,
 		sessionId: locals.sessionId,
 
 		userLogin: locals.user?.login,
 		userRoleId: locals.user?.roleId,
 		userAlias: locals.user?.alias,
-		userHasPosOptions: locals.user?.hasPosOptions
+		userHasPosOptions: locals.user?.hasPosOptions,
+		userRecoveryEmail: locals.user?.recoveryEmail
 	};
 }
 
 export function userQuery(user: UserIdentifier) {
+	const emails = [...(user.email ? [user.email] : []), ...(user.secondaryEmails ?? [])];
 	const ret = {
 		$or: [
 			...(user.userId ? [{ 'user.userId': user.userId }] : []),
-			...(user.email ? [{ 'user.email': user.email }] : []),
+			...(emails.length ? [{ 'user.email': { $in: emails } }] : []),
 			...(user.npub ? [{ 'user.npub': user.npub }] : []),
 			...(user.sessionId ? [{ 'user.sessionId': user.sessionId }] : []),
-			...(user.ssoIds?.length ? [{ 'user.ssoIds': { $in: user.ssoIds } }] : [])
+			...(user.ssoIds?.length
+				? [
+						{
+							'user.ssoIds': {
+								$in: [
+									...user.ssoIds,
+									/**
+									 * To fetch legacy data (sessions, subscriptions, personal info, ...) when ssoIds was not prefixed with provider
+									 *
+									 * ssoId was never stored for orders so prior to the previous commit, so we may be able to remove the line below
+									 * after a few months
+									 */
+									...user.ssoIds
+										.filter((sso) => sso.includes(':'))
+										.map((sso) => sso.slice(sso.indexOf(':') + 1))
+								]
+							}
+						}
+				  ]
+				: [])
 		]
 	};
 
@@ -86,6 +121,11 @@ export function userQuery(user: UserIdentifier) {
 	}
 
 	return ret;
+}
+
+// The session documents stay so carts, locale and orders keep their owner; only the sign-in goes.
+export async function signOutEverywhere(userId: ObjectId) {
+	await collections.sessions.updateMany({ userId }, { $unset: { userId: '', expireUserAt: '' } });
 }
 
 /**

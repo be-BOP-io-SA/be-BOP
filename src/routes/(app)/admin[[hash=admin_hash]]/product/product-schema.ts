@@ -1,10 +1,23 @@
 import { CURRENCIES } from '$lib/types/Currency';
 import { MAX_NAME_LIMIT, MAX_SHORT_DESCRIPTION_LIMIT } from '$lib/types/Product';
+import { SUBSCRIPTION_DURATIONS, subscriptionUnitToSeconds } from '$lib/types/SubscriptionDuration';
+
+const MAX_PHASE_REMINDER_SECONDS = 7 * 24 * 60 * 60;
 import { z } from 'zod';
 import { deliveryFeesSchema } from '../config/delivery/schema';
 import { MAX_CONTENT_LIMIT } from '$lib/types/CmsPage';
 import { zodObjectId } from '$lib/server/zod';
 import { paymentMethods, type PaymentMethod } from '$lib/server/payment-methods';
+import { safeHref } from '$lib/utils/safeUrl';
+
+// Rendering neutralises an unusable scheme to `#`; rejecting the same values here keeps them out
+// of the database, and shares the renderer's allowlist so the two cannot drift.
+const zodSafeHref = () =>
+	z
+		.string()
+		.trim()
+		.refine((href) => !href || safeHref(href) !== '#', 'Unsupported link scheme');
+import { webhookApiRouteIssue } from '$lib/server/webhook-url-guard';
 
 export const productBaseSchema = () => ({
 	name: z.string().trim().min(1).max(MAX_NAME_LIMIT),
@@ -15,6 +28,10 @@ export const productBaseSchema = () => ({
 		.string()
 		.regex(/^\d+(\.\d+)?$/)
 		.default('0'),
+	priceAmountVatIncluded: z
+		.string()
+		.regex(/^\d+(\.\d+)?$/)
+		.optional(),
 	priceCurrency: z.enum([CURRENCIES[0], ...CURRENCIES.slice(1)]),
 	availableDate: z.date({ coerce: true }).optional(),
 	preorder: z.boolean({ coerce: true }).default(false),
@@ -72,6 +89,12 @@ export const productBaseSchema = () => ({
 				.int()
 				.min(1)
 				.max(24 * 60),
+			maxBookableDays: z.number({ coerce: true }).int().min(0).default(0),
+			allowSameDayBooking: z.boolean({ coerce: true }).default(false),
+			sameDayBookingMaxHour: z
+				.string()
+				.regex(/^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$/)
+				.default('14:00'),
 			schedule: z.object({
 				timezone: z.enum(Intl.supportedValuesOf('timeZone') as [string, ...string[]]),
 				monday: z
@@ -144,6 +167,11 @@ export const productBaseSchema = () => ({
 	standalone: z.boolean({ coerce: true }).default(false),
 	free: z.boolean({ coerce: true }).default(false),
 	stock: z.number({ coerce: true }).int().min(0).optional(),
+	stockReferenceProductId: z
+		.string()
+		.trim()
+		.transform((val) => val || undefined)
+		.optional(),
 	maxQuantityPerOrder: z.number({ coerce: true }).int().min(1).optional(),
 	eshopVisible: z.boolean({ coerce: true }).default(false),
 	retailVisible: z.boolean({ coerce: true }).default(false),
@@ -156,10 +184,51 @@ export const productBaseSchema = () => ({
 	depositPercentage: z.number({ coerce: true }).int().min(0).max(100).optional(),
 	enforceDeposit: z.boolean({ coerce: true }).default(false),
 	vatProfileId: zodObjectId().or(z.literal('')).optional(),
+	subscriptionDuration: z.enum(SUBSCRIPTION_DURATIONS).or(z.literal('')).optional(),
+	subscriptionReminderSeconds: z
+		.union([
+			z.literal(''),
+			z
+				.number({ coerce: true })
+				.int()
+				.min(0)
+				.max(24 * 60 * 60 * 7)
+		])
+		.optional(),
+	pricingSchedule: z
+		.array(
+			z
+				.object({
+					value: z.number({ coerce: true }).int().min(1).max(10),
+					unit: z.enum(SUBSCRIPTION_DURATIONS),
+					priceAmount: z.number({ coerce: true }).min(0),
+					reminderValue: z.number({ coerce: true }).int().min(0),
+					// `week`, `month`, `year` never yield a legal reminder under the 7-day cap
+					// (their smallest value already exceeds it), so we don't offer them at all.
+					// Coherent vocabulary: the dropdown mirrors what the cap actually allows.
+					reminderUnit: z.enum(['day', 'hour'])
+				})
+				.refine(
+					(phase) => {
+						const reminderSeconds = subscriptionUnitToSeconds(
+							phase.reminderValue,
+							phase.reminderUnit
+						);
+						const cycleSeconds = subscriptionUnitToSeconds(1, phase.unit);
+						return reminderSeconds <= Math.min(MAX_PHASE_REMINDER_SECONDS, cycleSeconds);
+					},
+					{
+						message: 'Phase reminder must be at most 7 days and not exceed the phase cycle duration'
+					}
+				)
+		)
+		.max(10)
+		.optional()
+		.default([]),
 	cta: z
 		.array(
 			z.object({
-				href: z.string().trim(),
+				href: zodSafeHref(),
 				label: z.string().trim(),
 				fallback: z.boolean({ coerce: true }).default(false)
 			})
@@ -169,7 +238,7 @@ export const productBaseSchema = () => ({
 	externalResources: z
 		.array(
 			z.object({
-				href: z.string().trim(),
+				href: zodSafeHref(),
 				label: z.string().trim()
 			})
 		)
@@ -184,11 +253,27 @@ export const productBaseSchema = () => ({
 				price: z
 					.string()
 					.regex(/^\d+(\.\d+)?$/)
-					.default('0')
+					.default('0'),
+				nameLabel: z.string().trim().optional(),
+				valueLabel: z.string().trim().optional()
 			})
 		)
 		.optional()
 		.default([]),
+	variationFamilies: z
+		.record(
+			z.string(),
+			z.object({
+				hiddenFromUI: z.boolean({ coerce: true }).default(false),
+				hiddenFromCustomer: z.boolean({ coerce: true }).default(false)
+			})
+		)
+		.optional(),
+	variationUrlPolicy: z.enum(['error', 'ignore']).default('error'),
+	/** `{ [family]: { [oldValueId]: newValueId } }` for the saved values whose id was edited. */
+	variationValueRenames: z
+		.record(z.string().trim(), z.record(z.string().trim(), z.string().trim()))
+		.optional(),
 	variationLabels: z
 		.object({
 			names: z.record(z.string().trim(), z.string().trim()),
@@ -203,5 +288,23 @@ export const productBaseSchema = () => ({
 	sellDisclaimerTitle: z.string().trim().max(60).optional(),
 	sellDisclaimerReason: z.string().trim().max(10_000).optional(),
 	hideFromSEO: z.boolean({ coerce: true }).default(false),
-	hideDiscountExpiration: z.boolean({ coerce: true }).default(false)
+	hideDiscountExpiration: z.boolean({ coerce: true }).default(false),
+	paidOrderWebhook: z
+		.object({
+			apiRoute: z
+				.string()
+				.trim()
+				.url()
+				.max(2048)
+				.superRefine((val, ctx) => {
+					// Block SSRF/PII-cleartext targets at save time (https-only, no private/loopback host).
+					const issue = webhookApiRouteIssue(val);
+					if (issue) {
+						ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue });
+					}
+				}),
+			// The secret is the HMAC key: a 1-char key makes forged signatures brute-forceable.
+			secret: z.string().trim().min(16).max(256)
+		})
+		.optional()
 });

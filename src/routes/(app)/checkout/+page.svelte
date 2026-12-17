@@ -1,25 +1,27 @@
 <script lang="ts">
 	import { applyAction, enhance } from '$app/forms';
+	import { productLabelWithVariations } from '$lib/types/Product';
 	import { goto } from '$app/navigation';
-	import CartQuantity from '$lib/components/CartQuantity.svelte';
 	import Picture from '$lib/components/Picture.svelte';
 	import PriceTag from '$lib/components/PriceTag.svelte';
-	import { bech32 } from 'bech32';
-	import { typedValues } from '$lib/utils/typedValues';
-	import { typedInclude } from '$lib/utils/typedIncludes';
+	import CheckoutFieldInput from '$lib/components/CheckoutFieldInput.svelte';
 	import ProductType from '$lib/components/ProductType.svelte';
+	import SubscriptionDurationLabel from '$lib/components/SubscriptionDurationLabel.svelte';
 	import { computeDeliveryFees, computePriceInfo } from '$lib/cart';
+	import { computeVatRate, extractVat } from '$lib/utils/vat';
 	import IconInfo from '$lib/components/icons/IconInfo.svelte';
 	import { toCurrency } from '$lib/utils/toCurrency.js';
 	import { UNDERLYING_CURRENCY } from '$lib/types/Currency.js';
-	import { toSatoshis } from '$lib/utils/toSatoshis';
 	import { MIN_SATOSHIS_FOR_BITCOIN_PAYMENT, type DiscountType } from '$lib/types/Order.js';
 	import { useI18n } from '$lib/i18n';
+	import NotificationAddressInput from '$lib/components/NotificationAddressInput.svelte';
+	import { contactModesOrEmail } from '$lib/types/ContactMode';
 	import Trans from '$lib/components/Trans.svelte';
 	import CmsDesign from '$lib/components/CmsDesign.svelte';
-	import { trimPrefix } from '$lib/utils/trimPrefix.js';
+	import { formatBookedDates } from '$lib/utils/formatBookedDates.js';
 
 	export let data;
+	export let form;
 	let submitting = false;
 
 	let actionCount = 0;
@@ -27,14 +29,13 @@
 		(data.personalInfoConnected?.address?.country ?? data.countryCode) || data.vatCountry || 'FR';
 	const digitalCountry = data.countryCode || data.vatCountry || 'FR';
 	let country = defaultShippingCountry;
+	let billingCountry = defaultShippingCountry;
 
 	let isFreeVat = false;
-	let onLocation = data.hasPosOptions && data.defaultOnLocation;
-	$: offerDeliveryFees = onLocation;
 	let addDiscount = false;
 	let offerOrder = false;
 	let discountAmount = 0;
-	let discountType: DiscountType;
+	let discountType: DiscountType | undefined = undefined;
 	$: {
 		if (offerOrder) {
 			discountType = 'percentage';
@@ -44,6 +45,13 @@
 				offerOrder = false;
 			}
 		}
+	}
+
+	let canOfferDeliveryFees = (data.hasPosOptions && data.deliveryFees.allowFreeForPOS) || false;
+	let offerDeliveryFees = false;
+	let orderFullyPaidOnLocation = canOfferDeliveryFees && data.defaultOnLocation;
+	$: {
+		offerDeliveryFees = orderFullyPaidOnLocation;
 	}
 
 	let multiplePaymentMethods = false;
@@ -58,88 +66,211 @@
 
 	type FeedKey = (typeof feedItems)[number]['key'];
 
-	const npubInputs: Record<FeedKey, HTMLInputElement | null> = {
-		paymentStatus: null
-		// productChanges: null,
-		// newsletter: null
+	// With no contact mode available, the customer still leaves an email the staff can use
+	const contactModes = contactModesOrEmail(data.availableContactModes);
+
+	// The email is preferred over the npub when the customer has both
+	const prefilledEmail = contactModes.includes('email')
+		? data.email || data.personalInfoConnected?.email || ''
+		: '';
+	const prefilledNpub = contactModes.includes('nostr')
+		? data.npub || data.personalInfoConnected?.npub || ''
+		: '';
+	const addresses: Record<FeedKey, string> = {
+		paymentStatus: data.hasPosOptions ? '' : prefilledEmail || prefilledNpub
 	};
 
-	const emails: Record<FeedKey, string> = {
-		paymentStatus: data.hasPosOptions ? '' : data.email || data.personalInfoConnected?.email || ''
-	};
-
-	const npubs: Record<FeedKey, string> = {
-		paymentStatus: data.hasPosOptions ? '' : data.npub || data.personalInfoConnected?.npub || ''
-	};
-
-	function checkForm(event: SubmitEvent) {
+	function checkForm() {
 		submitting = true;
-		try {
-			for (const input of typedValues(npubInputs)) {
-				if (!input) {
-					continue;
-				}
-
-				input.value = trimPrefix(input.value.trim(), 'nostr:');
-				if (
-					input.value &&
-					(!input.value.startsWith('npub1') || bech32.decodeUnsafe(input.value)?.prefix !== 'npub')
-				) {
-					input.setCustomValidity(t('checkout.invalidNpub'));
-					input.reportValidity();
-
-					event.preventDefault();
-					return;
-				}
-			}
-		} finally {
-			submitting = false;
-		}
+		// The browser only fires `submit` once every field is valid, so it is submitting to the
+		// server now; keep `submitting` true so the "Payer" button stays disabled until the server
+		// response triggers a navigation (success) or a re-render with
+		// `form?.paymentGenerationFailed` (failure).
 	}
 
-	let paymentMethod: (typeof paymentMethods)[0] | undefined = undefined;
-	$: paymentMethod = typedInclude(paymentMethods, paymentMethod)
+	// The selected option value: a plain PaymentMethod, or `custom:<id>` for a custom method.
+	let paymentMethod: string | undefined = undefined;
+	$: paymentOptions = paymentMethods.flatMap((method) =>
+		method === 'custom'
+			? (data.customPaymentMethods ?? []).map((m) => ({ value: `custom:${m.id}`, label: m.label }))
+			: [{ value: method, label: t('checkout.paymentMethod.' + method) }]
+	);
+	$: paymentMethod = paymentOptions.some((option) => option.value === paymentMethod)
 		? paymentMethod
-		: paymentMethods[0];
+		: paymentOptions[0]?.value;
+	// The underlying PaymentMethod, for logic that keys on the method (discounts, POS, …).
+	$: baseMethod = paymentMethod?.startsWith('custom:') ? 'custom' : paymentMethod;
 
 	$: items = data.cart.items;
-	$: deliveryFees =
-		data.hasPosOptions && data.deliveryFees.allowFreeForPOS
-			? 0
-			: computeDeliveryFees(UNDERLYING_CURRENCY, country, items, data.deliveryFees);
+	// Live discount preview: payment method, shipping country, and billing country feed into a
+	// context key that maps to the best auto-discount precomputed on the server.
+	// Manual POS per-item discount (marked by discountJustification) always wins over auto.
+	$: billingVisible =
+		showBillingInfo || (isDigital && data.isBillingAddressMandatory) || isProfessionalOrder;
+	// When billing section is hidden, billing falls back to shipping (matches orders.ts submit logic)
+	$: effectiveBillingCountry = billingVisible ? billingCountry : country;
+	$: shipKey = data.relevantShipCountries?.includes(country) ? country : '';
+	$: billKey = data.relevantBillCountries?.includes(effectiveBillingCountry)
+		? effectiveBillingCountry
+		: '';
+	$: contextDiscountMap = baseMethod
+		? data.discountByContext?.[`${shipKey}|${billKey}|${baseMethod}`]
+		: undefined;
+	$: effectiveItems = items.map((item) => {
+		const isPosManual = !!item.discountJustification;
+		if (isPosManual) {
+			return item;
+		}
+		const dynamicDiscount = contextDiscountMap?.[item.product._id];
+		const discountPercentage = dynamicDiscount ?? item.discountPercentage;
+		return discountPercentage !== undefined ? { ...item, discountPercentage } : item;
+	});
+	$: orderDeliveryFees = computeDeliveryFees(
+		UNDERLYING_CURRENCY,
+		country,
+		items,
+		data.deliveryFees
+	);
+	$: deliveryFeesToBill = offerDeliveryFees ? 0 : orderDeliveryFees;
 
-	$: priceInfo = data.cart.priceInfo;
-	$: priceInfoInitial = computePriceInfo(items, {
+	// Display delivery HT (not the raw TTC) so the breakdown sums up to Total.
+	$: deliveryFeesVatRate = computeVatRate({
+		productVatProfileId: data.deliveryFees.vatProfileId ?? undefined,
+		vatProfiles: data.vatProfiles,
 		bebopCountry: data.vatCountry,
-		deliveryFees: {
-			amount: offerDeliveryFees ? 0 : deliveryFees || 0,
-			currency: UNDERLYING_CURRENCY
-		},
+		userCountry: isDigital ? digitalCountry : country,
+		vatSingleCountry: data.vatSingleCountry,
+		vatExempted: data.vatExempted
+	});
+	$: deliveryFeesToDisplay = data.deliveryFees.vatIncludedReference
+		? extractVat(deliveryFeesToBill, deliveryFeesVatRate)
+		: deliveryFeesToBill;
+
+	$: isFreeOfCharge = addDiscount && discountType === 'percentage' && discountAmount === 100;
+
+	$: possiblyOutOfBoundsDiscount =
+		addDiscount && discountType
+			? {
+					type: discountType,
+					amount: discountAmount
+			  }
+			: undefined;
+
+	// A PoS operator may apply different discounts, such as on-site promotions or free delivery;
+	// thus, the price info is computed from scratch to reflect the correct value.
+	// Shared VAT config — duplicating it across 3 computePriceInfo calls causes drift bugs.
+	// deliveryFees stays inline so contextual typing keeps the Currency literal.
+	$: vatBaseConfig = {
+		bebopCountry: data.vatCountry,
+		deliveryFeesVatProfileId: data.deliveryFees.vatProfileId,
+		deliveryFeesVatIncluded: data.deliveryFees.vatIncludedReference,
 		freeProductUnits: data.cart.freeProductUnits,
 		userCountry: isDigital ? digitalCountry : country,
-		vatExempted: data.vatExempted || isFreeVat,
+		vatExempted: data.vatExempted,
 		vatNullOutsideSellerCountry: data.vatNullOutsideSellerCountry,
-		vatProfiles: data.vatProfiles,
-		vatSingleCountry: data.vatSingleCountry
+		vatSingleCountry: data.vatSingleCountry,
+		vatProfiles: data.vatProfiles
+	};
+	// Without discount — for validation purposes
+	$: priceInfoWithoutDiscount = computePriceInfo(items, {
+		...vatBaseConfig,
+		deliveryFees: { amount: deliveryFeesToBill, currency: UNDERLYING_CURRENCY },
+		discount: undefined
 	});
-
+	// basePriceInfo: used by nothingToPay/paymentMethods filter (breaks reactive cycle)
+	$: basePriceInfo = computePriceInfo(items, {
+		...vatBaseConfig,
+		deliveryFees: { amount: deliveryFeesToBill, currency: UNDERLYING_CURRENCY },
+		discount: possiblyOutOfBoundsDiscount
+	});
+	// priceInfo: used for display with dynamic discount from payment method
+	$: priceInfo = computePriceInfo(effectiveItems, {
+		...vatBaseConfig,
+		deliveryFees: { amount: deliveryFeesToBill, currency: UNDERLYING_CURRENCY },
+		discount: possiblyOutOfBoundsDiscount
+	});
 	$: isDigital = items.every((item) => !item.product.shipping);
 
-	$: paymentMethods =
-		priceInfo.totalPriceWithVat === 0
-			? ['free']
-			: data.paymentMethods.filter(
-					(method) =>
-						method !== 'free' &&
-						(method === 'bitcoin'
-							? toCurrency('SAT', priceInfo.partialPriceWithVat, priceInfo.currency) >=
-							  MIN_SATOSHIS_FOR_BITCOIN_PAYMENT
-							: true)
-			  );
+	$: tagBreakdown = (() => {
+		if (!data.hasPosOptions || !data.reportingTags || !items || items.length === 0) {
+			return [];
+		}
+
+		const reportingTagIds = new Set(data.reportingTags.map((tag) => tag._id));
+
+		const itemsWithIndices = items.map((item, index) => ({ item, index }));
+
+		const tagEntries = data.reportingTags
+			.map((tag) => {
+				const itemsWithTag = itemsWithIndices.filter(({ item }) =>
+					item.product.tagIds?.includes(tag._id)
+				);
+
+				if (itemsWithTag.length === 0) {
+					return null;
+				}
+
+				const totalWithVat = itemsWithTag.reduce((sum, { index }) => {
+					const itemPriceInfo = priceInfo.perItem[index];
+					const itemVatRate = priceInfo.vatRates[index];
+					return sum + itemPriceInfo.amount * (1 + itemVatRate / 100);
+				}, 0);
+
+				return {
+					tagName: tag.name,
+					totalWithVat,
+					currency: priceInfo.perItem[itemsWithTag[0].index].currency
+				};
+			})
+			.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+		const itemsWithoutReportingTags = itemsWithIndices.filter(
+			({ item }) =>
+				!item.product.tagIds || !item.product.tagIds.some((tagId) => reportingTagIds.has(tagId))
+		);
+
+		const otherEntry =
+			itemsWithoutReportingTags.length > 0
+				? [
+						{
+							tagName: null as null,
+							totalWithVat: itemsWithoutReportingTags.reduce((sum, { index }) => {
+								const itemPriceInfo = priceInfo.perItem[index];
+								const itemVatRate = priceInfo.vatRates[index];
+								return sum + itemPriceInfo.amount * (1 + itemVatRate / 100);
+							}, 0),
+							currency: priceInfo.perItem[itemsWithoutReportingTags[0].index].currency
+						}
+				  ]
+				: [];
+
+		return [...tagEntries, ...otherEntry];
+	})();
+
+	$: nothingToPay =
+		isFreeOfCharge ||
+		toCurrency(data.currencies.main, basePriceInfo.totalPriceWithVat, basePriceInfo.currency) <= 0;
+	$: paymentMethods = nothingToPay
+		? ['free']
+		: data.paymentMethods.filter(
+				(method) =>
+					method !== 'free' &&
+					(method === 'bitcoin'
+						? toCurrency('SAT', basePriceInfo.partialPriceWithVat, basePriceInfo.currency) >=
+						  MIN_SATOSHIS_FOR_BITCOIN_PAYMENT
+						: true)
+		  );
 	$: isDiscountValid =
+		isFreeOfCharge ||
 		(discountType === 'fiat' &&
-			priceInfoInitial.totalPriceWithVat >=
-				toSatoshis(discountAmount || 0, data.currencies.main)) ||
+			(discountAmount <=
+				toCurrency(
+					data.currencies.main,
+					priceInfoWithoutDiscount.totalPriceWithVat,
+					UNDERLYING_CURRENCY
+				) ||
+				toCurrency(UNDERLYING_CURRENCY, discountAmount, data.currencies.main) <=
+					priceInfoWithoutDiscount.totalPriceWithVat)) ||
 		(discountType === 'percentage' && discountAmount <= 100);
 	let showBillingInfo = false;
 	let isProfessionalOrder = false;
@@ -149,6 +280,15 @@
 			? priceInfo.partialPriceWithVat >=
 			  toCurrency(priceInfo.currency, data.physicalCartMinAmount, data.currencies.main)
 			: true;
+
+	function handleOfferDeliveryFeesChange(e: Event) {
+		const element = e.target as HTMLInputElement;
+		if (element.checked) {
+			setTimeout(() => {
+				document.getElementById('reasonOfferDeliveryFees')?.focus();
+			}, 100);
+		}
+	}
 </script>
 
 <main class="mx-auto max-w-7xl py-10 px-6 body-mainPlan">
@@ -172,7 +312,7 @@
 			galleries={data.cmsCheckoutTopData.galleries}
 			leaderboards={data.cmsCheckoutTopData.leaderboards}
 			schedules={data.cmsCheckoutTopData.schedules}
-			class={data.hideCmsZonesOnMobile ? 'hidden lg:contents' : ''}
+			class={data.hideCmsZonesOnMobile ? 'prose max-w-full hidden lg:contents' : 'prose max-w-full'}
 		/>
 	{/if}
 	<div
@@ -180,7 +320,28 @@
 	>
 		<form id="checkout" method="post" class="col-span-2 flex gap-4 flex-col" on:submit={checkForm}>
 			<h1 class="page-title body-title">{t('checkout.title')}</h1>
-			<section class="gap-4 grid grid-cols-6">
+			{#if form?.paymentGenerationFailed}
+				<div class="alert-error">
+					{t('checkout.paymentGenerationFailed')}
+				</div>
+			{/if}
+			{#if form?.paymentTimeoutOutOfRange}
+				<div class="alert-error">
+					{t('checkout.paymentTimeoutOutOfRange')}
+				</div>
+			{/if}
+			{#if form?.cartAlreadyCheckedOut}
+				<div class="alert-error">
+					{t('checkout.cartAlreadyCheckedOut')}
+				</div>
+			{/if}
+			{#if form?.subscriptionAtTill}
+				<div class="alert-error">
+					{t('checkout.subscriptionAtTill')}
+				</div>
+			{/if}
+			<input type="hidden" name="cartId" value={data.cartId} />
+			<section class="gap-4 flex flex-col sm:grid sm:grid-cols-6">
 				<h2 class="font-light text-2xl col-span-6">{t('checkout.shipmentInfo')}</h2>
 				{#if isDigital}
 					<p class="col-span-6">
@@ -240,9 +401,7 @@
 						</select>
 					</label>
 
-					<span class="col-span-3" />
-
-					<label class="form-label col-span-2">
+					<label class="form-label col-span-3">
 						{t('address.state')}
 
 						<input
@@ -256,7 +415,7 @@
 								''}
 						/>
 					</label>
-					<label class="form-label col-span-2">
+					<label class="form-label col-span-3">
 						{t('address.city')}
 
 						<input
@@ -271,7 +430,7 @@
 							required={!data.hasPosOptions}
 						/>
 					</label>
-					<label class="form-label col-span-2">
+					<label class="form-label col-span-3">
 						{t('address.zipCode')}
 
 						<input
@@ -327,14 +486,14 @@
 						{t('checkout.isProBilling')}
 					</label>
 				{/if}
-				{#if data.defaultOnLocation && data.hasPosOptions && !isDigital}
+				{#if canOfferDeliveryFees && !isDigital}
 					<label class="col-span-6 checkbox-label">
 						<input
 							type="checkbox"
 							class="form-checkbox"
 							form="checkout"
 							name="onLocation"
-							bind:checked={onLocation}
+							bind:checked={orderFullyPaidOnLocation}
 						/>
 						{t('checkout.onLocation')}
 					</label>
@@ -342,7 +501,7 @@
 			</section>
 
 			{#if showBillingInfo || (isDigital && data.isBillingAddressMandatory) || isProfessionalOrder}
-				<section class="gap-4 grid grid-cols-6">
+				<section class="gap-4 flex flex-col sm:grid sm:grid-cols-6">
 					<h2 class="font-light text-2xl col-span-6">{t('checkout.billingInfo')}</h2>
 
 					<label class="form-label col-span-3">
@@ -383,21 +542,14 @@
 
 					<label class="form-label col-span-3">
 						{t('address.country')}
-						<select
-							name="billing.country"
-							class="form-input"
-							required
-							value={defaultShippingCountry}
-						>
+						<select name="billing.country" class="form-input" required bind:value={billingCountry}>
 							{#each sortedCountryCodes() as code}
 								<option value={code}>{countryName(code)}</option>
 							{/each}
 						</select>
 					</label>
 
-					<span class="col-span-3" />
-
-					<label class="form-label col-span-2">
+					<label class="form-label col-span-3">
 						{t('address.state')}
 
 						<input
@@ -407,7 +559,7 @@
 							value={data.personalInfoConnected.address?.state ?? ''}
 						/>
 					</label>
-					<label class="form-label col-span-2">
+					<label class="form-label col-span-3">
 						{t('address.city')}
 
 						<input
@@ -418,7 +570,7 @@
 							required
 						/>
 					</label>
-					<label class="form-label col-span-2">
+					<label class="form-label col-span-3">
 						{t('address.zipCode')}
 
 						<input
@@ -465,27 +617,39 @@
 					<label class="form-label col-span-6">
 						{t('checkout.payment.method')}
 
-						<div class="grid grid-cols-2 gap-4 items-center">
+						<div class="flex flex-col gap-1">
 							<select
 								name="paymentMethod"
 								class="form-input"
 								bind:value={paymentMethod}
-								disabled={paymentMethods.length === 0}
+								disabled={paymentOptions.length === 0}
 								required
 							>
-								{#each paymentMethods as paymentMethod}
-									<option value={paymentMethod}>
-										{t('checkout.paymentMethod.' + paymentMethod)}
+								{#each paymentOptions as option}
+									<option value={option.value}>
+										{option.label}
 									</option>
 								{/each}
 							</select>
-							{#if paymentMethods.length === 0}
+							{#if paymentOptions.length === 0}
 								<p class="text-red-400">{t('checkout.paymentMethod.unavailable')}</p>
 							{/if}
 						</div>
 					</label>
+					{#if baseMethod === 'point-of-sale' && data.posSubtypes?.length}
+						<label class="form-label col-span-6">
+							<span>Payment Type</span>
+							<select name="posSubtype" class="form-input" required>
+								{#each data.posSubtypes as subtype}
+									<option value={subtype.slug}>
+										{subtype.name}
+									</option>
+								{/each}
+							</select>
+						</label>
+					{/if}
 				{/if}
-				{#if data.hasPosOptions && paymentMethod !== 'point-of-sale' && paymentMethod !== 'bank-transfer'}
+				{#if data.hasPosOptions && baseMethod !== 'point-of-sale' && baseMethod !== 'bank-transfer'}
 					<label class="checkbox-label">
 						<input
 							type="checkbox"
@@ -496,7 +660,7 @@
 						{t('checkout.changePaymentExpiration')}
 					</label>
 					<label class="form-label col-span-6">
-						<div class="grid grid-cols-2 gap-4 items-center">
+						<div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
 							<input
 								type="number"
 								name="paymentTimeOut"
@@ -505,6 +669,9 @@
 								value={data.desiredPaymentTimeout}
 								disabled={!changePaymentTimeOut}
 								required={changePaymentTimeOut}
+								on:invalid={(event) =>
+									event.currentTarget.setCustomValidity(t('checkout.paymentTimeoutOutOfRange'))}
+								on:input={(event) => event.currentTarget.setCustomValidity('')}
 							/>
 						</div>
 					</label>
@@ -523,41 +690,12 @@
 							{label}
 						</div>
 						<div class="p-4 flex flex-col gap-3">
-							{#if (data.contactModesForceOption || data.emailsEnabled) && data.contactModes.includes('email')}
-								<label class="form-label">
-									{t('checkout.notifications.email')}
-									<input
-										type="email"
-										class="form-input"
-										autocomplete="email"
-										name="{key}Email"
-										bind:value={emails[key]}
-										required={key === 'paymentStatus' &&
-											!data.hasPosOptions &&
-											(!npubs[key] || !data.contactModes.includes('nostr'))}
-									/>
-								</label>
-							{/if}
-
-							{#if data.contactModes.includes('nostr')}
-								<label class="form-label">
-									{t('checkout.notifications.npub')}
-									<input
-										type="text"
-										class="form-input"
-										bind:this={npubInputs[key]}
-										bind:value={npubs[key]}
-										pattern="^(?!nsec).*"
-										title={t('login.nsecBlockTitle')}
-										name="{key}NPUB"
-										placeholder="npub1XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
-										required={key === 'paymentStatus' &&
-											(!emails[key] || !data.contactModes.includes('email')) &&
-											!data.hasPosOptions}
-										on:change={(ev) => ev.currentTarget.setCustomValidity('')}
-									/>
-								</label>
-							{/if}
+							<NotificationAddressInput
+								modes={contactModes}
+								name="{key}Address"
+								bind:value={addresses[key]}
+								required={key === 'paymentStatus' && !data.hasPosOptions}
+							/>
 						</div>
 						{#if data.displayNewsletterCommercialProspection}
 							<div class="p-4 flex flex-col gap-3">
@@ -584,6 +722,20 @@
 					</article>
 				{/each}
 			</section>
+			{#if data.checkoutFields?.length}
+				<section class="gap-4 flex flex-col">
+					<article class="rounded border border-gray-300 overflow-hidden flex flex-col">
+						<div class="pl-4 py-2 body-mainPlan border-b border-gray-300 text-xl font-light">
+							{t('checkout.additionalFields.title')}
+						</div>
+						<div class="p-4 flex flex-col gap-4">
+							{#each data.checkoutFields as field (field.slug)}
+								<CheckoutFieldInput {field} />
+							{/each}
+						</div>
+					</article>
+				</section>
+			{/if}
 			<section class="gap-4 flex flex-col">
 				<article class="rounded border border-gray-300 overflow-hidden flex flex-col">
 					<div class="pl-4 py-2 body-mainPlan border-b border-gray-300 text-xl font-light">
@@ -593,14 +745,15 @@
 						<div class="p-4 flex flex-col gap-3">
 							<label class="form-label text-xl">
 								{t('checkout.receiptNote.label')}
-								<textarea name="receiptNoteContent" cols="30" rows="2" class="form-input" />
+								<textarea name="receiptNoteContent" cols="30" rows="2" class="form-input"
+								></textarea>
 							</label>
 						</div>{/if}
 					<div class="p-4 flex flex-col gap-3">
 						<label class="form-label text-xl">
 							{t('checkout.note.label')}
 
-							<textarea name="noteContent" cols="30" rows="2" class="form-input" />
+							<textarea name="noteContent" cols="30" rows="2" class="form-input"></textarea>
 						</label>
 					</div>
 				</article>
@@ -616,7 +769,7 @@
 					>
 					<p>{t('checkout.numProducts', { count: data.cart.items.length ?? 0 })}</p>
 				</div>
-				{#each items as item, i}
+				{#each effectiveItems as item, i}
 					{@const price = priceInfo.perItem[i]}
 					<form
 						method="POST"
@@ -649,15 +802,21 @@
 						{/if}
 						<a href="/product/{item.product._id}">
 							<h3 class="text-base">
-								{item.chosenVariations
-									? item.product.name +
-									  ' - ' +
-									  Object.entries(item.chosenVariations)
-											.map(([key, value]) => item.product.variationLabels?.values[key][value])
-											.join(' - ')
-									: item.product.name}
+								{productLabelWithVariations(
+									item.product,
+									item.chosenVariations
+								)}{#if item.quantity > 1 && !item.product.bookingSpec}<span
+										class="text-gray-500 ml-1">× {item.quantity}</span
+									>{/if}
 							</h3>
 						</a>
+
+						{#if item.product.type === 'subscription' && item.product.subscriptionDuration}
+							<SubscriptionDurationLabel
+								duration={item.product.subscriptionDuration}
+								class="mb-1"
+							/>
+						{/if}
 
 						<div class="flex flex-row gap-2">
 							<a
@@ -683,26 +842,37 @@
 								</div>
 								{#if item.product.bookingSpec && item.booking}
 									<p>
-										{Intl.DateTimeFormat($locale, {
-											year: 'numeric',
-											month: 'short',
-											day: 'numeric',
-											hour: '2-digit',
-											minute: '2-digit'
-										}).formatRange(item.booking.start, item.booking.end)}
-									</p>
-								{:else}
-									<div>
-										{#if 0}
-											<CartQuantity {item} sm />
-										{:else if item.quantity > 1}
-											{t('cart.quantity')}: {item.quantity}
+										{#if item.booking.bookedDates?.length}
+											{formatBookedDates(item.booking.bookedDates)}
+										{:else}
+											{Intl.DateTimeFormat($locale, {
+												year: 'numeric',
+												month: 'short',
+												day: 'numeric',
+												hour: '2-digit',
+												minute: '2-digit'
+											}).formatRange(item.booking.start, item.booking.end)}
 										{/if}
-									</div>
+									</p>
 								{/if}
 							</div>
 
 							<div class="flex flex-col ml-auto items-end justify-center">
+								{#if item.discountPercentage}
+									<div class="flex gap-2 items-center">
+										<PriceTag
+											class="text-lg truncate line-through text-gray-500"
+											amount={(price.amountWithoutDiscount * (item.depositPercentage ?? 100)) / 100}
+											currency={price.currency}
+											main
+										/>
+										<span class="bg-red-500 text-white text-xs font-bold px-2 py-0.5 rounded">
+											-{Number.isInteger(item.discountPercentage)
+												? item.discountPercentage
+												: item.discountPercentage.toFixed(1)}%
+										</span>
+									</div>
+								{/if}
 								<PriceTag
 									class="text-2xl truncate"
 									amount={(price.amount * (item.depositPercentage ?? 100)) / 100}
@@ -724,30 +894,29 @@
 						</div>
 					</form>
 
-					<div class="border-b border-gray-300 col-span-4" />
+					<div class="border-b border-gray-300 col-span-4"></div>
 				{/each}
 
-				{#if deliveryFees && !offerDeliveryFees}
+				{#if deliveryFeesToBill}
 					<div class="flex justify-between items-center">
 						<h3 class="text-base">{t('checkout.deliveryFees')}</h3>
-
 						<div class="flex flex-col ml-auto items-end justify-center">
 							<PriceTag
 								class="text-2xl truncate"
-								amount={deliveryFees}
+								amount={deliveryFeesToDisplay}
 								currency={UNDERLYING_CURRENCY}
 								main
 							/>
 							<PriceTag
-								amount={deliveryFees}
+								amount={deliveryFeesToDisplay}
 								currency={UNDERLYING_CURRENCY}
 								class="text-base truncate"
 								secondary
 							/>
 						</div>
 					</div>
-					<div class="border-b border-gray-300 col-span-4" />
-				{:else if isNaN(deliveryFees)}
+					<div class="border-b border-gray-300 col-span-4"></div>
+				{:else if isNaN(deliveryFeesToBill)}
 					<div class="alert-error mt-3">
 						{t('checkout.noDeliveryInCountry')}
 					</div>
@@ -800,10 +969,10 @@
 							/>
 						</div>
 					</div>
-					<div class="border-b border-gray-300 col-span-4" />
+					<div class="border-b border-gray-300 col-span-4"></div>
 				{/each}
 
-				<span class="py-1" />
+				<span class="py-1"></span>
 
 				<div class="-mx-3 p-3 flex flex-col">
 					<div class="flex justify-between">
@@ -1009,6 +1178,7 @@
 							step="any"
 							bind:value={discountAmount}
 							min="0"
+							max={discountType === 'percentage' ? 100 : undefined}
 							required
 						/>
 
@@ -1047,32 +1217,57 @@
 							/>
 						</label>
 					{/if}
-					{#if data.deliveryFees.allowFreeForPOS && deliveryFees}
-						<label class="checkbox-label">
+					{#if canOfferDeliveryFees && orderDeliveryFees}
+						{@const displayToTheUser = !orderFullyPaidOnLocation}
+						<label class="checkbox-label" style={displayToTheUser ? '' : 'display: none;'}>
 							<input
 								type="checkbox"
 								class="form-checkbox"
 								name="offerDeliveryFees"
 								form="checkout"
 								bind:checked={offerDeliveryFees}
+								on:change={handleOfferDeliveryFeesChange}
 							/>
 							{t('pos.offerDeliveryFees')}
 						</label>
-
-						{#if offerDeliveryFees}
-							<label class="form-label col-span-3">
+						{#if orderDeliveryFees !== deliveryFeesToBill}
+							<label class="form-label col-span-3" style={displayToTheUser ? '' : 'display: none;'}>
 								{t('pos.discountJustification')}
 								<input
+									id="reasonOfferDeliveryFees"
 									type="text"
 									class="form-input"
 									form="checkout"
 									name="reasonOfferDeliveryFees"
 									required
-									value={onLocation ? t('checkout.reasonOfferFeesDefault') : ''}
+									value={orderFullyPaidOnLocation ? t('checkout.reasonOfferFeesDefault') : ''}
 								/></label
 							>
 						{/if}
 					{/if}
+				{/if}
+
+				{#if tagBreakdown.length > 0}
+					<div class="-mx-3 p-3 flex flex-col gap-2 border-t border-gray-300 mt-2">
+						<h3 class="text-base font-medium">{t('pos.split.includingVatIncluded')}</h3>
+						{#each tagBreakdown as tag}
+							<div class="flex justify-between items-center">
+								<span class="text-sm">
+									{#if tag.tagName === null}
+										{t('pos.split.otherProducts')}
+									{:else}
+										{t('pos.split.tagProducts', { name: tag.tagName })}
+									{/if}
+								</span>
+								<PriceTag
+									amount={tag.totalWithVat}
+									currency={tag.currency}
+									main
+									class="text-base"
+								/>
+							</div>
+						{/each}
+					</div>
 				{/if}
 
 				<input
@@ -1080,7 +1275,7 @@
 					class="btn body-cta body-mainCTA btn-xl -mx-1 -mb-1 mt-1"
 					value={t('checkout.cta.submit')}
 					form="checkout"
-					disabled={isNaN(deliveryFees) ||
+					disabled={isNaN(deliveryFeesToBill) ||
 						(addDiscount && !isDiscountValid) ||
 						submitting ||
 						!physicalCartCanBeOrdered}
@@ -1108,7 +1303,7 @@
 			galleries={data.cmsCheckoutBottomData.galleries}
 			leaderboards={data.cmsCheckoutBottomData.leaderboards}
 			schedules={data.cmsCheckoutBottomData.schedules}
-			class={data.hideCmsZonesOnMobile ? 'hidden lg:contents' : ''}
+			class={data.hideCmsZonesOnMobile ? 'prose max-w-full hidden lg:contents' : 'prose max-w-full'}
 		/>
 	{/if}
 </main>

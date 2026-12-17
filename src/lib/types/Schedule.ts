@@ -38,6 +38,10 @@ export interface ScheduleEventBooked extends SetRequired<ScheduleEvent, 'endsAt'
 	orderCreated: boolean;
 }
 
+export type BookingSummary = Pick<ScheduleEventBooked, 'beginsAt' | 'endsAt' | 'orderId'> & {
+	orderNumber?: number;
+};
+
 export const defaultSchedule = {
 	pastEventDelay: 60,
 	displayPastEvents: false,
@@ -105,6 +109,11 @@ export function scheduleToProductId(scheduleId: string) {
 	return match[1] as Product['_id'];
 }
 
+export function tryScheduleToProductId(scheduleId: string): Product['_id'] | null {
+	const match = scheduleId.match(/product:(.+)/);
+	return match ? (match[1] as Product['_id']) : null;
+}
+
 export function minutesToTime(minutes: number) {
 	const hours = Math.floor(minutes / 60);
 	const remainingMinutes = minutes % 60;
@@ -114,6 +123,14 @@ export function minutesToTime(minutes: number) {
 export function timeToMinutes(time: string) {
 	const [hours, minutes] = time.split(':').map(Number);
 	return hours * 60 + minutes;
+}
+
+/**
+ * The closing minute of a day spec. `00:00` means the end of the day, not minute zero — reading
+ * it literally makes every same-day booking pass, since none can reach minute 1440.
+ */
+export function closingMinute(end: string): number {
+	return end === '00:00' ? 24 * 60 : timeToMinutes(end);
 }
 
 export const dayList = [

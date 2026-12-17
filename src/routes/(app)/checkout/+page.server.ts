@@ -1,28 +1,59 @@
 import { collections, withTransaction } from '$lib/server/database';
-import { paymentMethods } from '$lib/server/payment-methods';
+import {
+	paymentMethods,
+	restrictToProducts,
+	type PaymentMethod
+} from '$lib/server/payment-methods';
 import { COUNTRY_ALPHA2S, type CountryAlpha2 } from '$lib/types/Country';
-import { error, redirect } from '@sveltejs/kit';
+import { error, fail, isHttpError, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
-import { createOrder } from '$lib/server/orders';
-import { emailsEnabled } from '$lib/server/email';
+import {
+	createOrder,
+	notifySuperAdminPaymentFailure,
+	PaymentGenerationError,
+	sellsSubscriptionAtTill
+} from '$lib/server/orders';
+import { availableContactModes } from '$lib/server/contact-modes';
+import { contactModesOrEmail } from '$lib/types/ContactMode';
 import { runtimeConfig } from '$lib/server/runtime-config';
 import { checkCartItems, getCartFromDb } from '$lib/server/cart.js';
+import { applyResolvedStock } from '$lib/server/product.js';
 import { userIdentifier, userQuery } from '$lib/server/user.js';
 import { CUSTOMER_ROLE_ID } from '$lib/types/User.js';
-import { zodNpub } from '$lib/server/nostr.js';
+import {
+	collectUserAddresses,
+	getActivePercentageDiscounts,
+	isAuthenticated,
+	selectBestDiscount,
+	webChannelForUser
+} from '$lib/server/discount';
+import { validateEmailOrNpub } from '$lib/server/nostr.js';
 import type { JsonObject } from 'type-fest';
 import { rateLimit } from '$lib/server/rateLimit.js';
 import { cmsFromContent } from '$lib/server/cms';
 import { omit } from '$lib/utils/omit.js';
 import { set } from '$lib/utils/set';
 import { ObjectId } from 'mongodb';
+import type { Tag } from '$lib/types/Tag';
+import {
+	collectCheckoutFieldValues,
+	loadEnabledCheckoutFields,
+	toDisplayDTO
+} from '$lib/server/checkoutFields';
 
 export async function load({ parent, locals }) {
 	const parentData = await parent();
 
+	const cartItemsWithResolvedStock = await Promise.all(
+		parentData.cart.items.map(async (item) => ({
+			...item,
+			product: await applyResolvedStock(item.product)
+		}))
+	);
+
 	if (parentData.cart) {
 		try {
-			await checkCartItems(parentData.cart.items, { user: userIdentifier(locals) });
+			await checkCartItems(cartItemsWithResolvedStock, { user: userIdentifier(locals) });
 		} catch (err) {
 			throw redirect(303, '/cart');
 		}
@@ -76,20 +107,95 @@ export async function load({ parent, locals }) {
 		)
 	]);
 
-	let methods = paymentMethods({ hasPosOptions: locals.user?.hasPosOptions });
-
-	for (const item of parentData.cart.items ?? []) {
-		if (item.product.paymentMethods) {
-			methods = methods.filter((method) => item.product.paymentMethods?.includes(method));
-		}
-	}
+	const methods = restrictToProducts(
+		paymentMethods({ hasPosOptions: locals.user?.hasPosOptions }),
+		(parentData.cart.items ?? []).map((item) => item.product)
+	);
 	const forceContentVersion =
 		locals.user?.roleId !== undefined && locals.user?.roleId !== CUSTOMER_ROLE_ID
 			? 'employee'
 			: undefined;
+
+	// Precompute auto discount per payment method so the frontend can switch live
+	const activeDiscounts = await getActivePercentageDiscounts();
+	const paidSubs = await collections.paidSubscriptions
+		.find({ ...userQuery(userIdentifier(locals)), paidUntil: { $gt: new Date() } })
+		.toArray();
+	const user = userIdentifier(locals);
+	const discountItemsForEval = cartItemsWithResolvedStock.map((i) => ({
+		product: i.product,
+		quantity: i.quantity,
+		...(i.customPrice && { customPrice: i.customPrice })
+	}));
+	const baseDiscountContext = {
+		userSubscriptionIds: paidSubs.map((s) => s.productId),
+		promoCode: parentData.cart.promoCode,
+		channel: webChannelForUser(locals.user?.hasPosOptions),
+		userContactAddresses: collectUserAddresses(user),
+		cartItems: cartItemsWithResolvedStock.map((i) => ({
+			productId: i.product._id,
+			quantity: i.quantity,
+			tagIds: i.product.tagIds
+		})),
+		isLoggedIn: isAuthenticated(user)
+	};
+	// Countries that can influence discount eligibility, split by condition axis.
+	// Any other country produces the same result (condition fails), so we only vary these.
+	// '' sentinel = "country not relevant to this axis".
+	const relevantShipCountries = [
+		...new Set(activeDiscounts.flatMap((d) => (d.deliveryCountry ? [d.deliveryCountry] : [])))
+	];
+	const relevantBillCountries = [
+		...new Set(activeDiscounts.flatMap((d) => (d.billingCountry ? [d.billingCountry] : [])))
+	];
+	const shipKeys: Array<CountryAlpha2 | ''> = ['', ...relevantShipCountries];
+	const billKeys: Array<CountryAlpha2 | ''> = ['', ...relevantBillCountries];
+
+	// Key format: `${ship}|${bill}|${method}`. Frontend normalizes each chosen country to ''
+	// unless it appears in the corresponding relevant list, then looks up the precomputed best.
+	const discountByContext: Record<string, Record<string, number>> = Object.fromEntries(
+		shipKeys.flatMap((ship) =>
+			billKeys.flatMap((bill) =>
+				methods.flatMap((method) => {
+					const best = selectBestDiscount(activeDiscounts, discountItemsForEval, {
+						...baseDiscountContext,
+						...(ship && { deliveryCountry: ship }),
+						...(bill && { billingCountry: bill }),
+						paymentMethod: method
+					});
+					return best
+						? [[`${ship}|${bill}|${method}`, Object.fromEntries(best.discountByProduct)]]
+						: [];
+				})
+			)
+		)
+	);
+
+	const posSubtypes = await collections.posPaymentSubtypes
+		.find({ disabled: { $ne: true } })
+		.sort({ sortOrder: 1 })
+		.toArray();
+
+	const reportingTags = locals.user?.hasPosOptions
+		? await collections.tags
+				.find({ reportingFilter: true })
+				.project<Pick<Tag, '_id' | 'name'>>({ _id: 1, name: 1 })
+				.sort({ name: 1 })
+				.toArray()
+		: [];
+
+	const checkoutFields = (await loadEnabledCheckoutFields()).map(toDisplayDTO);
+
 	return {
 		paymentMethods: methods,
-		emailsEnabled,
+		customPaymentMethods: runtimeConfig.customPaymentMethods.map(({ id, label }) => ({
+			id,
+			label
+		})),
+		discountByContext,
+		relevantShipCountries,
+		relevantBillCountries,
+		reportingTags,
 		collectIPOnDeliverylessOrders: runtimeConfig.collectIPOnDeliverylessOrders,
 		posPrefillTermOfUse: runtimeConfig.posPrefillTermOfUse,
 		personalInfoConnected: {
@@ -105,9 +211,14 @@ export async function load({ parent, locals }) {
 		isBillingAddressMandatory: runtimeConfig.isBillingAddressMandatory,
 		displayNewsletterCommercialProspection: runtimeConfig.displayNewsletterCommercialProspection,
 		noProBilling: runtimeConfig.noProBilling,
+		posSubtypes: posSubtypes.map((subtype) => ({
+			slug: subtype.slug,
+			name: subtype.name
+		})),
+		checkoutFields,
 		...(cmsCheckoutTop && {
 			cmsCheckoutTop,
-			cmsCheckoutTopData: cmsFromContent(
+			cmsCheckoutTopData: await cmsFromContent(
 				{
 					desktopContent: cmsCheckoutTop.content,
 					employeeContent:
@@ -119,7 +230,7 @@ export async function load({ parent, locals }) {
 		}),
 		...(cmsCheckoutBottom && {
 			cmsCheckoutBottom,
-			cmsCheckoutBottomData: cmsFromContent(
+			cmsCheckoutBottomData: await cmsFromContent(
 				{
 					desktopContent: cmsCheckoutBottom.content,
 					employeeContent:
@@ -131,19 +242,39 @@ export async function load({ parent, locals }) {
 			)
 		}),
 		defaultOnLocation: runtimeConfig.defaultOnLocation,
-		desiredPaymentTimeout: runtimeConfig.desiredPaymentTimeout
+		desiredPaymentTimeout: runtimeConfig.desiredPaymentTimeout,
+		cartId: (await getCartFromDb({ user: userIdentifier(locals) }))._id.toString()
 	};
+}
+
+async function orderPlacedFromCart(cartId: ObjectId, locals: App.Locals) {
+	const order = await collections.orders.findOne(
+		{ cartId, ...userQuery(userIdentifier(locals)) },
+		{ projection: { _id: 1 } }
+	);
+	return order?._id;
 }
 
 export const actions = {
 	default: async ({ request, locals, url }) => {
 		const cart = await getCartFromDb({ user: userIdentifier(locals) });
+		const formData = await request.formData();
+		const displayHeadless =
+			url.searchParams.get('display') === 'headless' ? '?display=headless' : '';
 
 		if (!cart?.items.length) {
+			// A double click on "Pay" sends the form again once the first request has placed the order.
+			const postedCartId = String(formData.get('cartId') ?? '');
+			const placedOrderId = ObjectId.isValid(postedCartId)
+				? await orderPlacedFromCart(new ObjectId(postedCartId), locals)
+				: undefined;
+			if (placedOrderId) {
+				throw redirect(303, `/order/${placedOrderId}${displayHeadless}`);
+			}
 			throw error(400, 'Cart is empty');
 		}
 
-		const products = await collections.products
+		const productsFromDb = await collections.products
 			.find({
 				_id: { $in: cart.items.map((item) => item.productId) }
 			})
@@ -153,13 +284,15 @@ export const actions = {
 			)
 			.toArray();
 
-		let methods = paymentMethods({ hasPosOptions: locals.user?.hasPosOptions });
+		// Resolve stock for products with stockReference
+		const products = await Promise.all(
+			productsFromDb.map(async (product) => await applyResolvedStock(product))
+		);
 
-		for (const product of products) {
-			if (product.paymentMethods) {
-				methods = methods.filter((method) => product.paymentMethods?.includes(method));
-			}
-		}
+		const methods = restrictToProducts(
+			paymentMethods({ hasPosOptions: locals.user?.hasPosOptions }),
+			products
+		);
 
 		if (!methods.length) {
 			throw error(400, 'No payment methods available');
@@ -173,7 +306,6 @@ export const actions = {
 			throw error(400, 'Cart is empty');
 		}
 
-		const formData = await request.formData();
 		const json: JsonObject = {};
 
 		for (const [key, value] of formData) {
@@ -244,18 +376,23 @@ export const actions = {
 			}
 		}
 
-		const notifications = z
-			.object({
-				paymentStatusNPUB: zodNpub().optional(),
-				paymentStatusEmail: z.string().email().optional()
-			})
-			.parse({
-				paymentStatusNPUB: formData.get('paymentStatusNPUB') || undefined,
-				paymentStatusEmail: formData.get('paymentStatusEmail') || undefined
-			});
-
-		const npubAddress = notifications?.paymentStatusNPUB;
-		const email = notifications?.paymentStatusEmail;
+		const rawAddress = String(formData.get('paymentStatusAddress') ?? '').trim();
+		let npubAddress: string | undefined;
+		let email: string | undefined;
+		if (rawAddress) {
+			const addressResult = validateEmailOrNpub(
+				rawAddress,
+				contactModesOrEmail(availableContactModes())
+			);
+			if ('error' in addressResult) {
+				throw error(400, 'Invalid notification address');
+			}
+			if (addressResult.kind === 'email') {
+				email = addressResult.address;
+			} else {
+				npubAddress = addressResult.address;
+			}
+		}
 
 		// Remove empty string
 		if (shippingInfo && !shippingInfo.shipping.state) {
@@ -280,13 +417,16 @@ export const actions = {
 					})
 					.parse(json)
 			: null;
-		const receiptNote = json.receiptNoteContent
-			? z
-					.object({
-						receiptNoteContent: z.string().min(1)
-					})
-					.parse(json)
-			: null;
+		// POS-only, like the other operator fields around it: the receipt note is rendered as
+		// markdown on the employee screens, so a customer must not be able to fill it.
+		const receiptNote =
+			locals.user?.hasPosOptions && json.receiptNoteContent
+				? z
+						.object({
+							receiptNoteContent: z.string().min(1)
+						})
+						.parse(json)
+				: null;
 
 		const multiplePaymentMethods = locals.user?.hasPosOptions
 			? z
@@ -294,13 +434,35 @@ export const actions = {
 					.parse(Object.fromEntries(formData)).multiplePaymentMethods
 			: false;
 
-		const paymentMethod = multiplePaymentMethods
-			? null
-			: z
-					.object({
-						paymentMethod: z.enum([methods[0], ...methods.slice(1)])
-					})
-					.parse(Object.fromEntries(formData)).paymentMethod;
+		// A custom payment method is submitted as `custom:<id>`; map it back to method 'custom' plus
+		// the chosen customPaymentMethodId. Everything else is a plain PaymentMethod enum value.
+		const rawPaymentMethod = String(formData.get('paymentMethod') ?? '');
+		let paymentMethod: PaymentMethod | null;
+		let customPaymentMethodId: string | undefined;
+		if (multiplePaymentMethods) {
+			paymentMethod = null;
+		} else if (rawPaymentMethod.startsWith('custom:')) {
+			const id = rawPaymentMethod.slice('custom:'.length);
+			if (
+				!methods.includes('custom') ||
+				!runtimeConfig.customPaymentMethods.some((m) => m.id === id)
+			) {
+				throw error(400, 'Invalid payment method');
+			}
+			paymentMethod = 'custom';
+			customPaymentMethodId = id;
+		} else {
+			paymentMethod = z.enum([methods[0], ...methods.slice(1)]).parse(rawPaymentMethod);
+		}
+
+		const posSubtype =
+			paymentMethod === 'point-of-sale'
+				? z
+						.object({
+							posSubtype: z.string().nullable().optional()
+						})
+						.parse(Object.fromEntries(formData)).posSubtype
+				: undefined;
 
 		const { discountAmount, discountType, discountJustification } = z
 			.object({
@@ -411,11 +573,17 @@ export const actions = {
 		}
 		const desiredPayment = z
 			.object({
-				paymentTimeOut: z.number({ coerce: true }).int().optional()
+				paymentTimeOut: z.number({ coerce: true }).int().min(1).optional()
 			})
-			.parse({
-				paymentTimeOut: formData.get('paymentTimeOut')
+			.safeParse({
+				// A long timeout freezes the crypto quote and holds stock and slots, so only the till sets it.
+				paymentTimeOut: locals.user?.hasPosOptions
+					? formData.get('paymentTimeOut') || undefined
+					: undefined
 			});
+		if (!desiredPayment.success) {
+			return fail(400, { paymentTimeoutOutOfRange: true });
+		}
 		const vatCountry =
 			shippingInfo?.shipping?.country ??
 			locals.countryCode ??
@@ -443,83 +611,123 @@ export const actions = {
 				'You must acknowledge that you are only paying a deposit and will have to pay the rest later'
 			);
 		}
+		if (
+			sellsSubscriptionAtTill(
+				userIdentifier(locals),
+				cart.items.map((item) => byId[item.productId])
+			)
+		) {
+			return fail(400, { subscriptionAtTill: true });
+		}
+		const enabledCheckoutFields = await loadEnabledCheckoutFields();
+		const customCheckoutFields = collectCheckoutFieldValues(enabledCheckoutFields, json);
+
 		rateLimit(locals.clientIp, 'email', 10, { minutes: 1 });
 		let orderId = '';
-		await withTransaction(async (session) => {
-			orderId = await createOrder(
-				cart.items.map((item) => ({
-					quantity: item.quantity,
-					product: byId[item.productId],
-					...(item.customPrice && {
-						customPrice: { amount: item.customPrice.amount, currency: item.customPrice.currency }
-					}),
-					...(item.chosenVariations && { chosenVariations: item.chosenVariations }),
-					depositPercentage: item.depositPercentage,
-					...(item.booking && {
-						booking: {
-							...item.booking,
-							_id: new ObjectId()
-						}
-					})
-				})),
-				paymentMethod,
-				{
-					locale: locals.language,
-					user: {
-						sessionId: locals.sessionId,
-						userId: locals.user?._id,
-						userLogin: locals.user?.login,
-						userRoleId: locals.user?.roleId,
-						userAlias: locals.user?.alias,
-						npub: locals.npub,
-						email: locals.email,
-						userHasPosOptions: locals.user?.hasPosOptions
-					},
-					notifications: {
-						paymentStatus: {
-							npub: npubAddress,
-							email
-						}
-					},
-					cart,
-					shippingAddress: shippingInfo?.shipping,
-					billingAddress: billingInfo?.billing || shippingInfo?.shipping,
-					userVatCountry: vatCountry,
-					...(locals.user?.hasPosOptions && isFreeVat && { reasonFreeVat }),
-					...(locals.user?.hasPosOptions &&
-						discountAmount &&
-						discountType &&
-						discountJustification && {
-							discount: {
-								amount: discountAmount,
-								type: discountType,
-								justification: discountJustification
+		try {
+			await withTransaction(async (session) => {
+				orderId = await createOrder(
+					cart.items.map((item) => ({
+						// Workaround since the type item._id of the cart item is not ObjectId
+						_id: item._id && ObjectId.isValid(item._id) ? new ObjectId(item._id) : undefined,
+						quantity: item.quantity,
+						product: byId[item.productId],
+						...(item.customPrice && {
+							customPrice: {
+								amount: item.customPrice.amount,
+								currency: item.customPrice.currency
 							}
 						}),
-					...(note && { note: note.noteContent }),
-					...(agreements.allowCollectIP && { clientIp: locals.clientIp }),
-					...(locals.user?.hasPosOptions &&
-						runtimeConfig.deliveryFees.allowFreeForPOS &&
-						offerDeliveryFees && { reasonOfferDeliveryFees }),
-					...(receiptNote && { receiptNote: receiptNote.receiptNoteContent }),
-					engagements: {
-						...(agreements.allowCollectIP && { acceptedIPCollect: agreements.allowCollectIP }),
-						...(agreements.teecees && { acceptedTermsOfUse: agreements.teecees }),
-						...(agreements.isOnlyDeposit && {
-							acceptedDepositConditionsAndFullPayment: agreements.isOnlyDeposit
-						}),
-						...(agreements.isVATNullForeigner && {
-							acceptedExportationAndVATObligation: agreements.isVATNullForeigner
+						...(item.chosenVariations && { chosenVariations: item.chosenVariations }),
+						depositPercentage: item.depositPercentage,
+						...(item.discountPercentage !== undefined &&
+							item.discountPercentage > 0 && {
+								discountPercentage: item.discountPercentage
+							}),
+						...(item.booking && {
+							booking: {
+								...item.booking,
+								_id: new ObjectId()
+							}
 						})
-					},
-					...(physicalFullyPaid?.onLocation && { onLocation: physicalFullyPaid.onLocation }),
-					...(desiredPayment.paymentTimeOut && { paymentTimeOut: desiredPayment.paymentTimeOut }),
-					session
+					})),
+					paymentMethod,
+					{
+						locale: locals.language,
+						user: userIdentifier(locals),
+						...(posSubtype && { posSubtype }),
+						...(customPaymentMethodId && { customPaymentMethodId }),
+						notifications: {
+							paymentStatus: {
+								npub: npubAddress,
+								email
+							}
+						},
+						cart,
+						promoCode: cart.promoCode,
+						channel: webChannelForUser(locals.user?.hasPosOptions),
+						shippingAddress: shippingInfo?.shipping,
+						billingAddress: billingInfo?.billing || shippingInfo?.shipping,
+						userVatCountry: vatCountry,
+						...(locals.user?.hasPosOptions && isFreeVat && { reasonFreeVat }),
+						...(locals.user?.hasPosOptions &&
+							discountAmount &&
+							discountType &&
+							discountJustification && {
+								discount: {
+									amount: discountAmount,
+									type: discountType,
+									justification: discountJustification
+								}
+							}),
+						...(note && { note: note.noteContent }),
+						...(customCheckoutFields.length && { customCheckoutFields }),
+						...(agreements.allowCollectIP && { clientIp: locals.clientIp }),
+						...(locals.user?.hasPosOptions &&
+							runtimeConfig.deliveryFees.allowFreeForPOS &&
+							offerDeliveryFees && { reasonOfferDeliveryFees }),
+						...(receiptNote && { receiptNote: receiptNote.receiptNoteContent }),
+						engagements: {
+							...(agreements.allowCollectIP && {
+								acceptedIPCollect: agreements.allowCollectIP
+							}),
+							...(agreements.teecees && { acceptedTermsOfUse: agreements.teecees }),
+							...(agreements.isOnlyDeposit && {
+								acceptedDepositConditionsAndFullPayment: agreements.isOnlyDeposit
+							}),
+							...(agreements.isVATNullForeigner && {
+								acceptedExportationAndVATObligation: agreements.isVATNullForeigner
+							})
+						},
+						...(physicalFullyPaid && { onLocation: physicalFullyPaid.onLocation }),
+						...(desiredPayment.data.paymentTimeOut && {
+							paymentTimeOut: desiredPayment.data.paymentTimeOut
+						}),
+						session
+					}
+				);
+			});
+		} catch (err) {
+			if (err instanceof PaymentGenerationError) {
+				console.error('PaymentGenerationError on /checkout:', err.method, err.reason);
+				await notifySuperAdminPaymentFailure({
+					method: err.method,
+					context: 'e-shop checkout (cart submission)'
+				});
+				return fail(400, { paymentGenerationFailed: true });
+			}
+			// createOrder answers 409 when a parallel checkout of this same cart placed the order first.
+			if (isHttpError(err, 409)) {
+				const placedOrderId = await orderPlacedFromCart(cart._id, locals);
+				if (placedOrderId) {
+					throw redirect(303, `/order/${placedOrderId}${displayHeadless}`);
 				}
-			);
-		});
-		const displayHeadless =
-			url.searchParams.get('display') === 'headless' ? '?display=headless' : '';
+				if (!(await collections.carts.countDocuments({ _id: cart._id }))) {
+					return fail(409, { cartAlreadyCheckedOut: true });
+				}
+			}
+			throw err;
+		}
 		throw redirect(303, `/order/${orderId}${displayHeadless}`);
 	}
 };

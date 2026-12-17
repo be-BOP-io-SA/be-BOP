@@ -1,5 +1,5 @@
-export const load = async ({}) => {
-	return {
-		layoutReset: true
-	};
+import { requireOpenPosSession } from '$lib/server/pos-sessions';
+
+export const load = async () => {
+	await requireOpenPosSession();
 };

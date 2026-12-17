@@ -2,8 +2,6 @@
 	import IconBack from '$lib/components/icons/IconBack.svelte';
 	import { useI18n } from '$lib/i18n';
 	import { bitcoinPaymentQrCodeString } from '$lib/types/Order';
-	import IconSumupWide from '$lib/components/icons/IconSumupWide.svelte';
-	import IconStripe from '$lib/components/icons/IconStripe.svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import { onDestroy, onMount } from 'svelte';
 	import { UrlDependency } from '$lib/types/UrlDependency.js';
@@ -55,16 +53,17 @@
 						class="body-hyperlink"
 					>
 						<span>{t('order.paymentLink')}</span>
-						{#if payment.processor === 'sumup'}
-							<IconSumupWide class="h-12 " />
-						{:else if payment.processor === 'stripe'}
-							<IconStripe class="h-12" />
-						{:else if payment.processor === 'paypal'}
-							<img
-								src="https://www.paypalobjects.com/webstatic/en_US/i/buttons/PP_logo_h_200x51.png"
-								alt="PayPal"
+						{@const logo = payment.processor ? data.fronts[payment.processor]?.logo : undefined}
+						{#if logo}
+							<svg
+								fill="currentColor"
 								class="h-12"
-							/>
+								viewBox={logo.viewBox}
+								xmlns="http://www.w3.org/2000/svg"
+							>
+								<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+								{@html logo.body}
+							</svg>
 						{/if}
 					</a>
 					<img

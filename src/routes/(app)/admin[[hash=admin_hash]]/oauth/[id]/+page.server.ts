@@ -1,6 +1,7 @@
 import { collections } from '$lib/server/database.js';
 import { runtimeConfig } from '$lib/server/runtime-config';
-import { error } from 'console';
+import { error, redirect } from '@sveltejs/kit';
+import { adminPrefix } from '$lib/server/admin';
 import { z } from 'zod';
 
 export const actions = {
@@ -18,8 +19,6 @@ export const actions = {
 				enabled: z.boolean({ coerce: true }).optional()
 			})
 			.parse(Object.fromEntries(formData));
-
-		console.log('parsed', parsed, Object.fromEntries(formData));
 
 		const oauth = runtimeConfig.oauth.find((o) => o.slug === slug);
 
@@ -71,5 +70,7 @@ export const actions = {
 				}
 			}
 		);
+
+		throw redirect(303, `${adminPrefix()}/oauth`);
 	}
 };

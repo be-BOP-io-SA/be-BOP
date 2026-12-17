@@ -1,8 +1,12 @@
 <script lang="ts">
 	import { page } from '$app/stores';
-	import { marked } from 'marked';
+	import { renderMarkdown } from '$lib/utils/markdown';
+	import { safeHref } from '$lib/utils/safeUrl';
 	import Picture from '$lib/components/Picture.svelte';
 	import PriceTag from '$lib/components/PriceTag.svelte';
+	import DiscountBadge from '$lib/components/DiscountBadge.svelte';
+	import SubscriptionDurationLabel from '$lib/components/SubscriptionDurationLabel.svelte';
+	import PriceCalendarModal from '$lib/components/PriceCalendarModal.svelte';
 	import { applyAction, enhance } from '$app/forms';
 	import IconInfo from '$lib/components/icons/IconInfo.svelte';
 	import { productAddedToCart } from '$lib/stores/productAddedToCart';
@@ -14,11 +18,14 @@
 		oneMaxPerLine,
 		productPriceWithVariations
 	} from '$lib/types/Product';
+	import { CUSTOMER_ROLE_ID } from '$lib/types/User';
 	import { toCurrency } from '$lib/utils/toCurrency';
 	import {
 		addDays,
 		addMinutes,
+		differenceInDays,
 		differenceInMinutes,
+		eachDayOfInterval,
 		format,
 		formatDistance,
 		isSameDay,
@@ -27,15 +34,39 @@
 	} from 'date-fns';
 	import { useI18n } from '$lib/i18n';
 	import CmsDesign from '$lib/components/CmsDesign.svelte';
-	import { FRACTION_DIGITS_PER_CURRENCY, CURRENCY_UNIT } from '$lib/types/Currency.js';
+	import {
+		FRACTION_DIGITS_PER_CURRENCY,
+		CURRENCY_UNIT,
+		computePriceForDisplay
+	} from '$lib/types/Currency.js';
 	import { serializeSchema } from '$lib/utils/jsonLd.js';
 	import type { Product as SchemaOrgProduct, WithContext } from 'schema-dts';
 	import ScheduleWidgetCalendar from '$lib/components/ScheduleWidget/ScheduleWidgetCalendar.svelte';
-	import { productToScheduleId } from '$lib/types/Schedule.js';
-	import type { Day } from '$lib/types/Schedule.js';
+	import { productToScheduleId, dayList } from '$lib/types/Schedule.js';
 	import { toZonedTime } from 'date-fns-tz';
 	import { RangeList } from '$lib/utils/range-list.js';
-	import { vatRate } from '$lib/types/Country';
+	import { vatMultiplier } from '$lib/utils/vat';
+	import { formatBookedDates } from '$lib/utils/formatBookedDates';
+	import {
+		isSameDayInShopTz,
+		sameDayBookingStatus,
+		toShopTzCalendarDayInstant
+	} from '$lib/utils/sameDayBooking';
+
+	let showPriceCalendar = false;
+	// The price calendar is meaningless for products without a fixed catalogue price.
+	$: priceCalendarEnabled =
+		!data.product.payWhatYouWant && !data.product.free && !data.product.bookingSpec;
+	$: isEmployee = !!data.roleId && data.roleId !== CUSTOMER_ROLE_ID;
+	// All users can see price history (law compliance); only staff see the average-paid tab.
+	$: priceCalendarVisible = priceCalendarEnabled && data.priceHistoryEnabled !== false;
+	function openPriceCalendar() {
+		if (priceCalendarVisible) {
+			showPriceCalendar = true;
+		}
+	}
+
+	const FULL_DAY_MINUTES = 1440;
 
 	export let data;
 
@@ -43,34 +74,98 @@
 	let loading = false;
 	let errorMessage = '';
 	let currentTime = Date.now();
-	let selectedDate = startOfDay(addDays(new Date(), 1));
+	const is24HourSlotInit = data.product.bookingSpec?.slotMinutes === FULL_DAY_MINUTES;
+
+	// Computed up front (not reactive) because the day-finder below relies on it via
+	// computeDurations()/computeFreeIntervals() during script initialisation. The cutoff
+	// transition mid-session is intentionally left to the server: a stale tab past the cutoff
+	// will get a typed cartError when the visitor submits, displayed inline via the existing
+	// red banner.
+	const sameDayBlockedReason = data.product.bookingSpec
+		? sameDayBookingStatus(data.product.bookingSpec)
+		: null;
+
+	function findFirstAvailableDate(evts: Array<{ beginsAt: Date; endsAt?: Date }>): Date | null {
+		const searchStart = startOfDay(is24HourSlotInit ? new Date() : addDays(new Date(), 1));
+		return (
+			eachDayOfInterval({ start: searchStart, end: addDays(searchStart, 60) }).find(
+				(day) => computeDurations(day, evts).length > 0
+			) ?? null
+		);
+	}
+
+	// Cart-aware: a slot already in the customer's cart counts as occupied here too, so the
+	// preselection does not land on a day the customer just blocked themselves.
+	const initialEvents = mergeScheduledAndCartEvents(data.scheduleEvents, data.cart);
+	const initialDate: Date | null = findFirstAvailableDate(initialEvents);
+	let selectedDate: Date | null = initialDate;
+	let selectedEndDate: Date | null = is24HourSlotInit ? initialDate : null;
 	let time = '';
 	let durationMinutes = data.product.bookingSpec?.slotMinutes || 0;
-	const { t, locale, formatDistanceLocale } = useI18n();
+	const { t, te, locale, formatDistanceLocale } = useI18n();
 
-	function generateEvents(scheduledEvents: typeof data.scheduleEvents, cart: typeof data.cart) {
+	$: is24HourSlot = data.product.bookingSpec?.slotMinutes === FULL_DAY_MINUTES;
+
+	function getAvailableDatesInRange(
+		start: Date,
+		end: Date | null,
+		evts: Array<{ beginsAt: Date; endsAt?: Date }>
+	): Date[] {
+		return eachDayOfInterval({ start: startOfDay(start), end: startOfDay(end ?? start) }).filter(
+			(date) => computeDurations(date, evts).length > 0
+		);
+	}
+
+	$: availableDatesInRange =
+		is24HourSlot && selectedDate
+			? getAvailableDatesInRange(selectedDate, selectedEndDate, events)
+			: [];
+
+	$: if (is24HourSlot && selectedDate && data.product.bookingSpec) {
+		durationMinutes = availableDatesInRange.length * data.product.bookingSpec.slotMinutes;
+		// Encode the picked day as shop-tz midnight so the server reads the same calendar day
+		// the visitor saw on the calendar, regardless of the browser timezone.
+		time = toShopTzCalendarDayInstant(
+			selectedDate,
+			data.product.bookingSpec.schedule.timezone
+		).toISOString();
+	}
+
+	$: selectedRangeDays =
+		selectedDate && selectedEndDate ? differenceInDays(selectedEndDate, selectedDate) + 1 : 1;
+
+	function mergeScheduledAndCartEvents(
+		scheduledEvents: typeof data.scheduleEvents,
+		cart: typeof data.cart
+	) {
 		return [
 			...scheduledEvents,
 			...cart.items
 				.filter((item) => item.product._id === data.product._id && item.booking)
-				.map((item) =>
-					item.booking
-						? {
-								beginsAt: item.booking.start,
-								endsAt: item.booking.end
-						  }
-						: null
+				.flatMap((item) =>
+					item.booking?.bookedDates?.length
+						? item.booking.bookedDates.map((date) => ({
+								beginsAt: date,
+								endsAt: addDays(date, 1)
+						  }))
+						: item.booking
+						? [{ beginsAt: item.booking.start, endsAt: item.booking.end }]
+						: []
 				)
-				.filter((item) => item !== null)
 		].sort((a, b) => a.beginsAt.getTime() - b.beginsAt.getTime());
 	}
 
-	$: events = generateEvents(data.scheduleEvents, data.cart);
+	$: events = mergeScheduledAndCartEvents(data.scheduleEvents, data.cart);
 
-	$: durations = computeDurations(selectedDate, events);
-	$: times = computeTimes(selectedDate, durationMinutes, events);
+	$: durations = selectedDate ? computeDurations(selectedDate, events) : [];
+	$: times = selectedDate ? computeTimes(selectedDate, durationMinutes, events) : [];
 
-	$: if (durations.length && durationMinutes > durations[durations.length - 1].duration) {
+	// For hourly slots, clamp duration to max available. Skip for 24h slots (range-based duration)
+	$: if (
+		!is24HourSlot &&
+		durations.length &&
+		durationMinutes > durations[durations.length - 1].duration
+	) {
 		durationMinutes = durations[durations.length - 1].duration;
 	}
 	$: if (times.length && !times.some((t) => t.date === time)) {
@@ -86,23 +181,37 @@
 		});
 	let deposit = 'partial';
 
+	const vatRate = data.vatRate;
+	const vatMult = data.displayVatIncludedInProduct ? vatMultiplier(vatRate) : 1;
+
 	const PWYWCurrency =
 		data.currencies.main === 'BTC' &&
 		toCurrency('BTC', data.product.price.amount, data.product.price.currency) < 0.01
 			? 'SAT'
 			: data.currencies.main;
-	const PWYWMinimum = toCurrency(
-		PWYWCurrency,
-		data.product.price.amount,
-		data.product.price.currency
+	const PWYWMinimum = computePriceForDisplay(
+		toCurrency(PWYWCurrency, data.product.price.amount, data.product.price.currency) * vatMult,
+		PWYWCurrency
 	);
 	const PWYWRecommended = data.product.recommendedPWYWAmount
-		? toCurrency(PWYWCurrency, data.product.recommendedPWYWAmount, data.product.price.currency)
-		: 0;
+		? computePriceForDisplay(
+				toCurrency(PWYWCurrency, data.product.recommendedPWYWAmount, data.product.price.currency) *
+					vatMult,
+				PWYWCurrency
+		  )
+		: null;
 	const PWYWMaximum = data.product.maximumPrice
-		? toCurrency(PWYWCurrency, data.product.maximumPrice.amount, data.product.maximumPrice.currency)
-		: Infinity;
-	let customAmount = Math.max(PWYWRecommended, PWYWMinimum);
+		? computePriceForDisplay(
+				toCurrency(
+					PWYWCurrency,
+					data.product.maximumPrice.amount,
+					data.product.maximumPrice.currency
+				) * vatMult,
+				PWYWCurrency
+		  )
+		: null;
+
+	let customAmount = Math.max(PWYWRecommended?.amount ?? 0, PWYWMinimum.amount);
 
 	$: currentPicture =
 		data.pictures.find((picture) => picture._id === $page.url.searchParams.get('picture')) ??
@@ -122,9 +231,32 @@
 		? data.product.actionSettings.retail.canBeAddedToBasket
 		: data.product.actionSettings.eShop.canBeAddedToBasket;
 
+	function getWeekDayFromDate(date: Date) {
+		return dayList[(date.getDay() + 6) % 7];
+	}
+
+	function isFullDaySchedule(endTime: string) {
+		return endTime === '00:00' || endTime === '23:59';
+	}
+
+	function getScheduleEndTime(date: Date, daySpec: { start: string; end: string }) {
+		const dateStr = format(date, 'yyyy-MM-dd');
+		if (isFullDaySchedule(daySpec.end)) {
+			return addDays(new Date(dateStr + ' 00:00'), 1);
+		}
+		return new Date(dateStr + ' ' + daySpec.end);
+	}
+
+	function getWorkingMinutesForDate(date: Date, daySpec: { start: string; end: string }) {
+		const dateStr = format(date, 'yyyy-MM-dd');
+		const scheduleStart = new Date(dateStr + ' ' + daySpec.start);
+		const scheduleEnd = getScheduleEndTime(date, daySpec);
+		return differenceInMinutes(scheduleEnd, scheduleStart);
+	}
+
 	function computeFreeIntervals(date: Date, events: Array<{ beginsAt: Date; endsAt?: Date }>) {
 		const now = new Date();
-		const weekDay = format(date, 'eeee').toLowerCase() as Day;
+		const weekDay = getWeekDayFromDate(date);
 		const spec = data.product.bookingSpec;
 
 		if (!spec) {
@@ -137,15 +269,20 @@
 			return [];
 		}
 
-		if (!isSameDay(date, now) && date < now) {
+		const tz = spec.schedule.timezone;
+		const isToday = isSameDayInShopTz(date, now, tz);
+
+		if (!isToday && date < now) {
+			return [];
+		}
+
+		// Today is bookable only when the admin has opted in AND the cutoff hour has not passed.
+		if (isToday && sameDayBlockedReason) {
 			return [];
 		}
 
 		const start = new Date(format(date, 'yyyy-MM-dd') + ' ' + specForDay.start);
-		let end = new Date(format(date, 'yyyy-MM-dd') + ' ' + specForDay.end);
-		if (specForDay.end === '00:00') {
-			end = addDays(end, 1);
-		}
+		const end = getScheduleEndTime(date, specForDay);
 
 		const relevantEvents = events
 			.map((e) => ({
@@ -166,7 +303,14 @@
 			end: new Date(range[1])
 		}));
 
-		return freeIntervals; // Added return statement to return the computed free intervals
+		if (isToday) {
+			if (is24HourSlot) {
+				return freeIntervals;
+			}
+			return freeIntervals.filter((interval) => interval.end > now);
+		}
+
+		return freeIntervals;
 	}
 
 	function computeDurations(date: Date, events: Array<{ beginsAt: Date; endsAt?: Date }>) {
@@ -180,6 +324,22 @@
 
 		if (!intervals.length) {
 			return [];
+		}
+
+		if (spec.slotMinutes === FULL_DAY_MINUTES) {
+			const dayOfWeek = getWeekDayFromDate(date);
+			const daySpec = spec.schedule[dayOfWeek];
+			if (!daySpec) {
+				return [];
+			}
+
+			const workingMinutes = getWorkingMinutesForDate(date, daySpec);
+			const freeMinutes = intervals.reduce(
+				(sum, int) => sum + differenceInMinutes(int.end, int.start),
+				0
+			);
+
+			return freeMinutes >= workingMinutes ? [{ duration: spec.slotMinutes }] : [];
 		}
 
 		const minutes = Math.max(
@@ -201,6 +361,7 @@
 		durationMinutes: number,
 		events: Array<{ beginsAt: Date; endsAt?: Date }>
 	): Array<{ date: string; time: string }> {
+		const now = new Date();
 		const spec = data.product.bookingSpec;
 
 		if (!spec) {
@@ -223,7 +384,9 @@
 			let currentTime = start;
 
 			while (currentTime <= end) {
-				timeSlots.push(currentTime);
+				if (is24HourSlot || currentTime > now) {
+					timeSlots.push(currentTime);
+				}
 				currentTime = addMinutes(currentTime, spec.slotMinutes);
 			}
 
@@ -236,7 +399,7 @@
 		}));
 	}
 
-	function addToCart() {
+	function addToCart(multiplier?: number) {
 		$productAddedToCart = {
 			product: data.product,
 			quantity,
@@ -255,15 +418,21 @@
 			discountPercentage:
 				data.discount?.mode === 'percentage' ? data.discount?.percentage : undefined,
 			...(data.product.bookingSpec && {
-				priceMultiplier: durationMinutes / data.product.bookingSpec.slotMinutes
+				priceMultiplier: multiplier ?? durationMinutes / data.product.bookingSpec.slotMinutes
 			})
 		};
 	}
 	$: freeProductsAvailable = data.freeProductsAvailable;
 
 	let PWYWInput: HTMLInputElement | null = null;
-	let acceptRestriction = data.product.hasSellDisclaimer ? false : true;
-	$: wrongDay = data.product.bookingSpec ? durations.length === 0 : false;
+	let acceptRestriction =
+		data.product.hasSellDisclaimer && data.product.sellDisclaimer ? false : true;
+	// For 24-hour slots, check if date(s) selected; for hourly slots, check if durations available
+	$: wrongDay = data.product.bookingSpec
+		? is24HourSlot
+			? !selectedDate || computeDurations(selectedDate, events).length === 0
+			: durations.length === 0
+		: false;
 	function checkPWYW() {
 		if (!PWYWInput) {
 			return true;
@@ -290,10 +459,12 @@
 		'@context': `https://schema.org`,
 		'@type': 'Product',
 		name: data.product.name,
-		image: `${$page.url.origin}/picture/raw/${data.pictures[0]._id}/format/${
-			data.pictures[0].storage.formats.find((image) => image.width >= 500 && image.height >= 500)
-				?.width ?? data.pictures[0].storage.formats[0].width
-		}`,
+		...(data.pictures[0] && {
+			image: `${$page.url.origin}/picture/raw/${data.pictures[0]._id}/format/${
+				data.pictures[0].storage.formats.find((image) => image.width >= 500 && image.height >= 500)
+					?.width ?? data.pictures[0].storage.formats[0].width
+			}`
+		}),
 		description: data.product.description,
 		offers: {
 			'@type': 'Offer',
@@ -307,17 +478,46 @@
 		isZoomed = !isZoomed;
 	}
 
-	let selectedVariations: Record<string, string> = {};
+	// Seeded from the URL so the price preview and the POST body carry the forced values even
+	// though no dropdown was ever rendered for them.
+	let selectedVariations: Record<string, string> = { ...data.forcedVariations };
+	// SvelteKit keeps this component when navigating to another product or query string, so the
+	// URL's choice must be re-applied then, but not on a mere reload of the same page's data.
+	let variationsSeededFor = variationSeedKey();
+	function variationSeedKey() {
+		return `${data.product._id}?${JSON.stringify(data.forcedVariations)}`;
+	}
+	$: if (data && variationSeedKey() !== variationsSeededFor) {
+		variationsSeededFor = variationSeedKey();
+		selectedVariations = { ...data.forcedVariations };
+	}
 	$: if (data.product.hasVariations) {
 		customAmount = productPriceWithVariations(data.product, selectedVariations);
 	}
-	const country = data.vatSingleCountry ? data.vatCountry : data.countryCode ?? data.vatCountry;
-	const vatProfile = data.product.vatProfileId
-		? data.vatProfiles.find(
-				(profile) => profile._id.toString() === data.product.vatProfileId?.toString()
-		  )
-		: undefined;
-	const rate = vatProfile?.rates[country] ?? vatRate(country);
+	// Price calculation helpers
+	$: basePrice = data.product.hasVariations ? customAmount : data.product.price.amount;
+	$: bookingMultiplier = data.product.bookingSpec
+		? durationMinutes / data.product.bookingSpec.slotMinutes
+		: 1;
+	$: unitPrice = basePrice * bookingMultiplier;
+	$: unitPriceWithVat = unitPrice * vatMultiplier(vatRate);
+	$: discountMultiplier =
+		data.discount?.mode === 'percentage' && data.discount?.percentage
+			? 1 - data.discount.percentage / 100
+			: 1;
+	$: finalPrice = unitPrice * discountMultiplier;
+	$: finalPriceWithVat = unitPriceWithVat * discountMultiplier;
+
+	let showExclTax = false;
+
+	// Schedule calendar config
+	const calendarSchedule = {
+		_id: productToScheduleId(data.product._id),
+		events: [] as import('$lib/types/Schedule').ScheduleEvent[],
+		allowSubscription: false,
+		pastEventDelay: 0
+	};
+	$: isDayUnavailable = (date: Date) => computeDurations(date, events).length === 0;
 </script>
 
 <svelte:head>
@@ -347,7 +547,11 @@
 	{/if}
 </svelte:head>
 
-<main class="mx-auto max-w-7xl py-10 px-6">
+<main
+	class="{$page.data.displayFullWidthProductPages
+		? 'px-10 w-full'
+		: 'mx-auto max-w-7xl px-6'} py-10"
+>
 	{#if data.productCMSBefore}
 		<CmsDesign
 			challenges={data.productCMSBefore.challenges}
@@ -367,10 +571,11 @@
 			countdowns={data.productCMSBefore.countdowns}
 			galleries={data.productCMSBefore.galleries}
 			leaderboards={data.productCMSBefore.leaderboards}
+			searchlists={data.productCMSBefore.searchlists}
 			schedules={data.productCMSBefore.schedules}
 			class={data.product.mobile?.hideContentBefore || data.hideCmsZonesOnMobile
-				? 'hidden lg:block'
-				: ''}
+				? 'prose max-w-full hidden lg:block'
+				: 'prose max-w-full'}
 		/>
 	{/if}
 
@@ -400,7 +605,7 @@
 				<!-- Getting this right with rounded borders on both chrome & FF is painful, chrome NEEDs overflow-hidden -->
 				<div
 					class="aspect-video w-full flex overflow-if-child-hovered-lg {isZoomed
-						? 'overflow-visible'
+						? 'overflow-visible relative z-50'
 						: 'overflow-hidden'} overflow-hidden px-4 group"
 				>
 					<Picture
@@ -439,7 +644,7 @@
 					</h2>
 					<div class="prose body-secondaryText lg:block hidden">
 						<!-- eslint-disable svelte/no-at-html-tags -->
-						{@html marked(data.product.description.replaceAll('<', '&lt;'))}
+						{@html renderMarkdown(data.product.description)}
 					</div>
 				{/if}
 			</div>
@@ -448,146 +653,218 @@
 			>
 				<hr class="border-gray-300 lg:hidden mt-4 pb-2" />
 				{#if data.displayVatIncludedInProduct}
-					<div class="flex-row gap-2 lg:flex-col lg:items-start items-center justify-between">
-						<div class="max-md:flex max-md:flex-row max-md:justify-between">
-							<div class="flex gap-4">
-								<PriceTag
-									currency={data.product.price.currency}
-									class="text-2xl lg:text-4xl truncate max-w-full {data.discount
-										? 'line-through'
-										: ''}"
-									short={!!data.discount}
-									amount={(data.product.hasVariations
-										? customAmount * (1 + rate / 100)
-										: data.product.price.amount * (1 + rate / 100)) *
-										(data.product.bookingSpec
-											? durationMinutes / data.product.bookingSpec.slotMinutes
-											: 1)}
-									main
-								/>
-								{#if data.discount && data.discount.mode === 'percentage'}
+					<div class="flex flex-col gap-1 lg:items-start">
+						<!-- svelte-ignore a11y-click-events-have-key-events -->
+						<!-- svelte-ignore a11y-no-static-element-interactions -->
+						<div
+							class="flex flex-col gap-1"
+							class:cursor-pointer={!data.vatExempted}
+							on:click={data.vatExempted ? undefined : () => (showExclTax = !showExclTax)}
+						>
+							<!-- A shop with VAT turned off has nothing to say about it: no rate, no caption,
+							     and no toggle to a breakdown that would be empty. -->
+							{#if !data.vatExempted}
+								<span class="text-sm"
+									>{t('product.vatIncluded')} ({t('cart.vat')}
+									{vatRate}%)
+									<span class="text-gray-400 text-xs ml-1">{showExclTax ? '▲' : '▼'}</span></span
+								>
+							{/if}
+							<!-- The struck price takes its own line: on a long amount it, the badge and the
+							     real price ran off the side of the card together. -->
+							<div class="flex flex-wrap items-center gap-2">
+								<div
+									class="flex items-center gap-2"
+									class:w-full={data.discount?.mode === 'percentage'}
+								>
 									<PriceTag
 										currency={data.product.price.currency}
-										class="text-2xl lg:text-4xl truncate max-w-full"
-										short
-										amount={(data.product.hasVariations
-											? customAmount * (1 + rate / 100)
-											: data.product.price.amount * (1 + rate / 100)) *
-											(data.product.bookingSpec
-												? durationMinutes / data.product.bookingSpec.slotMinutes
-												: 1) *
-											(1 - data.discount.percentage / 100)}
+										class={data.discount?.mode === 'percentage'
+											? 'text-xl lg:text-2xl line-through text-gray-400'
+											: 'text-2xl lg:text-3xl'}
+										short={!!data.discount}
+										amount={unitPriceWithVat}
 										main
 									/>
+									{#if data.discount?.mode === 'percentage' && data.discount.showBadge !== false}
+										<DiscountBadge percentage={data.discount.percentage} />
+									{/if}
+								</div>
+								{#if data.discount?.mode === 'percentage'}
+									<PriceTag
+										currency={data.product.price.currency}
+										class="text-2xl lg:text-3xl"
+										short
+										amount={finalPriceWithVat}
+										main
+									/>
+								{/if}
+								{#if priceCalendarVisible}
+									<button
+										type="button"
+										class="ml-1 shrink-0 text-gray-500 hover:text-blue-500 transition-colors"
+										aria-label={t('priceCalendar.openTitle')}
+										on:click|stopPropagation={openPriceCalendar}
+										><svg
+											width="18"
+											height="18"
+											viewBox="0 0 24 24"
+											fill="none"
+											stroke="currentColor"
+											stroke-width="2"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg
+										></button
+									>
 								{/if}
 							</div>
 							<PriceTag
 								currency={data.product.price.currency}
-								amount={(data.product.hasVariations
-									? customAmount * (1 + rate / 100)
-									: data.product.price.amount * (1 + rate / 100)) *
-									(data.product.bookingSpec
-										? durationMinutes / data.product.bookingSpec.slotMinutes
-										: 1) *
-									(data.discount?.mode === 'percentage' && data.discount?.percentage
-										? 1 - data.discount.percentage / 100
-										: 1)}
+								amount={data.discount?.mode === 'percentage' ? finalPriceWithVat : unitPriceWithVat}
 								secondary
-								class="text-xl"
+								class="text-base"
 							/>
 						</div>
-						<span>{t('product.vatIncluded')} ({t('cart.vat')} {rate}%)</span>
-						<div class="max-md:flex max-md:flex-row max-md:justify-between">
-							<div class="flex gap-4">
-								<PriceTag
-									currency={data.product.price.currency}
-									class="text-md font-semibold truncate max-w-full {data.discount
-										? 'line-through'
-										: ''}"
-									short={!!data.discount}
-									amount={(data.product.hasVariations ? customAmount : data.product.price.amount) *
-										(data.product.bookingSpec
-											? durationMinutes / data.product.bookingSpec.slotMinutes
-											: 1)}
-									main
-								/> <span class="font-semibold lg:contents hidden">{t('product.vatExcluded')}</span>
 
-								{#if data.discount && data.discount.mode === 'percentage'}
+						{#if showExclTax && !data.vatExempted}
+							<hr class="border-gray-400 mt-2 w-full" />
+							<span class="text-sm mt-1"
+								>{t('product.vatExcludedEstimate')} ({t('cart.vat')} {vatRate}%)</span
+							>
+							<!-- The struck price takes its own line: on a long amount it, the badge and the
+							     real price ran off the side of the card together. -->
+							<div class="flex flex-wrap items-center gap-2">
+								<div
+									class="flex items-center gap-2"
+									class:w-full={data.discount?.mode === 'percentage'}
+								>
 									<PriceTag
 										currency={data.product.price.currency}
-										class="text-2xl lg:text-4xl truncate max-w-full"
+										class={data.discount?.mode === 'percentage'
+											? 'text-base line-through text-gray-400'
+											: 'text-lg'}
+										short={!!data.discount}
+										amount={unitPrice}
+										main
+									/>
+									{#if data.discount?.mode === 'percentage' && data.discount.showBadge !== false}
+										<DiscountBadge percentage={data.discount.percentage} />
+									{/if}
+								</div>
+								{#if data.discount?.mode === 'percentage'}
+									<PriceTag
+										currency={data.product.price.currency}
+										class="text-lg"
 										short
-										amount={(data.product.hasVariations
-											? customAmount
-											: data.product.price.amount) *
-											(data.product.bookingSpec
-												? durationMinutes / data.product.bookingSpec.slotMinutes
-												: 1) *
-											(1 - data.discount.percentage / 100)}
+										amount={finalPrice}
 										main
 									/>
 								{/if}
 							</div>
 							<PriceTag
 								currency={data.product.price.currency}
-								amount={(data.product.hasVariations ? customAmount : data.product.price.amount) *
-									(data.product.bookingSpec
-										? durationMinutes / data.product.bookingSpec.slotMinutes
-										: 1) *
-									(data.discount?.mode === 'percentage' && data.discount?.percentage
-										? 1 - data.discount.percentage / 100
-										: 1)}
+								amount={data.discount?.mode === 'percentage' ? finalPrice : unitPrice}
 								secondary
-								class={data.displayVatIncludedInProduct ? 'text-md' : 'text-xl'}
+								class="text-sm"
 							/>
-						</div>
-						<span class="font-semibold contents lg:hidden">{t('product.vatExcluded')}</span>
+						{/if}
 					</div>
 				{:else}
-					<div class="flex gap-2 lg:flex-col lg:items-start items-center justify-between">
-						<div class="flex gap-4">
-							<PriceTag
-								currency={data.product.price.currency}
-								class="text-2xl lg:text-4xl truncate max-w-full {data.discount
-									? 'line-through'
-									: ''}"
-								short={!!data.discount}
-								amount={(data.product.hasVariations ? customAmount : data.product.price.amount) *
-									(data.product.bookingSpec
-										? durationMinutes / data.product.bookingSpec.slotMinutes
-										: 1)}
-								main
-							/>
-
-							{#if data.discount && data.discount.mode === 'percentage'}
+					{@const badgePercentage =
+						data.discount?.mode === 'percentage' && data.discount.showBadge !== false
+							? data.discount.percentage
+							: null}
+					{@const showStrikeThrough = badgePercentage !== null}
+					<div class="flex flex-col gap-1 lg:items-start">
+						<!-- Same reason as above: the struck price gets its own line rather than sharing
+						     one with the badge and the real price. -->
+						<div class="flex flex-wrap items-baseline gap-3">
+							<div class="flex items-baseline gap-3" class:w-full={showStrikeThrough}>
+								<PriceTag
+									currency={data.product.price.currency}
+									class="text-2xl lg:text-4xl truncate max-w-full {showStrikeThrough
+										? 'line-through text-gray-400'
+										: ''}"
+									short={showStrikeThrough}
+									amount={unitPrice}
+									main
+								/>
+								{#if badgePercentage !== null}
+									<DiscountBadge percentage={badgePercentage} />
+								{/if}
+							</div>
+							{#if showStrikeThrough}
 								<PriceTag
 									currency={data.product.price.currency}
 									class="text-2xl lg:text-4xl truncate max-w-full"
 									short
-									amount={(data.product.hasVariations ? customAmount : data.product.price.amount) *
-										(data.product.bookingSpec
-											? durationMinutes / data.product.bookingSpec.slotMinutes
-											: 1) *
-										(1 - data.discount.percentage / 100)}
+									amount={finalPrice}
 									main
 								/>
+							{/if}
+							{#if priceCalendarVisible}
+								<button
+									type="button"
+									class="ml-1 self-center shrink-0 text-gray-500 hover:text-blue-500 transition-colors"
+									aria-label={t('priceCalendar.openTitle')}
+									on:click={openPriceCalendar}
+									><svg
+										width="18"
+										height="18"
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg
+									></button
+								>
 							{/if}
 						</div>
 						<PriceTag
 							currency={data.product.price.currency}
-							amount={(data.product.hasVariations ? customAmount : data.product.price.amount) *
-								(data.product.bookingSpec
-									? durationMinutes / data.product.bookingSpec.slotMinutes
-									: 1) *
-								(data.discount?.mode === 'percentage' && data.discount?.percentage
-									? 1 - data.discount.percentage / 100
-									: 1)}
+							amount={showStrikeThrough ? finalPrice : unitPrice}
 							secondary
-							class="text-xl"
+							class="text-base"
 						/>
-						<span class="font-semibold">{t('product.vatExcluded')}</span>
+						{#if !data.vatExempted}
+							<span class="font-semibold text-sm">{t('product.vatExcluded')}</span>
+						{/if}
 					</div>
 				{/if}
+
+				{#if data.product.type === 'subscription' && data.product.subscriptionDuration}
+					<SubscriptionDurationLabel duration={data.product.subscriptionDuration} />
+				{/if}
+
+				{#if data.product.type === 'subscription' && data.product.pricingSchedule?.length && data.product.subscriptionDuration}
+					<span class="inline-flex items-center gap-1 text-sm text-gray-600">
+						{t('product.pricingSchedule.intro')}<br />
+						{#each data.product.pricingSchedule as phase, i}
+							- {i === 0 ? '' : t('product.pricingSchedule.then') + ' '}{phase.value}
+							{t('product.pricingScheduleUnit.' + phase.unit, { count: phase.value })} : {phase.priceAmount}
+							{data.product.price.currency} / {t('product.pricingScheduleUnit.' + phase.unit, {
+								count: 1
+							})}<br />
+						{/each}
+						- {t('product.pricingSchedule.then')}
+						{data.product.price.amount}
+						{data.product.price.currency} / {t(
+							'product.pricingScheduleUnit.' + data.product.subscriptionDuration,
+							{ count: 1 }
+						)}
+					</span>
+				{/if}
+
+				<PriceCalendarModal
+					open={showPriceCalendar}
+					productId={data.product._id}
+					productName={data.product.name}
+					currency={data.product.price.currency}
+					onClose={() => (showPriceCalendar = false)}
+					showHistory={true}
+					showPaid={isEmployee}
+					{vatMult}
+					adminOrderHref={isEmployee && data.product.alias?.[0]
+						? `${data.adminPrefix}/order?productAlias=${data.product.alias[0]}`
+						: ''}
+				/>
 
 				{#if freeProductsAvailable}
 					<hr class="border-gray-300" />
@@ -604,7 +881,7 @@
 					</h3>
 				{/if}
 
-				{#if data.discount && data.discount.mode === 'percentage' && !data.product.hideDiscountExpiration}
+				{#if data.discount && data.discount.mode === 'percentage' && !data.product.hideDiscountExpiration && data.discount.showExpirationBanner}
 					<hr class="border-gray-300" />
 					<h3 class="text-[22px]">
 						{#if timeDifference === null}
@@ -676,7 +953,12 @@
 								loading = false;
 
 								if (result.type === 'error') {
-									errorMessage = result.error.message;
+									const code = result.error.code;
+									const params = result.error.params ?? {};
+									errorMessage =
+										code && te(`cart.error.${code}`)
+											? t(`cart.error.${code}`, params)
+											: result.error.message;
 									return;
 								}
 
@@ -684,8 +966,21 @@
 									return await applyAction(result);
 								}
 
+								// Capture multiplier BEFORE invalidate changes durationMinutes
+								const priceMultiplier = data.product.bookingSpec
+									? durationMinutes / data.product.bookingSpec.slotMinutes
+									: 1;
 								await invalidate(UrlDependency.Cart);
-								addToCart();
+								addToCart(priceMultiplier);
+								// Reset selection for 24h slot mode after adding to cart. Re-run the
+								// "first available day" search so we don't drop the customer back on today
+								// (or yesterday's slot) when same-day booking is forbidden or fully booked.
+								// Leaves the calendar unpreselected if no slot is available within the window.
+								if (is24HourSlot) {
+									const next = findFirstAvailableDate(events);
+									selectedDate = next;
+									selectedEndDate = next;
+								}
 								document.body.scrollIntoView();
 							};
 						}}
@@ -704,8 +999,8 @@
 										<input
 											class="form-input"
 											type="number"
-											min={PWYWMinimum}
-											max={PWYWMaximum}
+											min={PWYWMinimum.amount}
+											max={PWYWMaximum?.amount}
 											name="customPriceAmount"
 											bind:value={customAmount}
 											bind:this={PWYWInput}
@@ -719,17 +1014,27 @@
 							{/if}
 							{#if data.product.standalone && data.product.hasVariations && data.product.variationLabels}
 								{#each Object.keys(data.product.variationLabels.values) as key}
-									<label class="mb-2" for={key}>{data.product.variationLabels.names[key]}</label>
-									<select
-										bind:value={selectedVariations[key]}
-										id={key}
-										name="chosenVariations[{key}]"
-										class="form-input w-full inline cursor-pointer"
-									>
-										{#each Object.entries(data.product.variationLabels.values[key]) as [valueKey, valueLabel]}
-											<option value={valueKey}>{valueLabel}</option>
-										{/each}
-									</select>
+									<!-- A family hidden from the page but unset by the URL only gets this far under
+									     the "ignore" policy, which promises the dropdown back. -->
+									{#if key in data.forcedVariations}
+										<input
+											type="hidden"
+											name="chosenVariations[{key}]"
+											value={selectedVariations[key]}
+										/>
+									{:else}
+										<label class="mb-2" for={key}>{data.product.variationLabels.names[key]}</label>
+										<select
+											bind:value={selectedVariations[key]}
+											id={key}
+											name="chosenVariations[{key}]"
+											class="form-input w-full inline cursor-pointer"
+										>
+											{#each Object.entries(data.product.variationLabels.values[key]) as [valueKey, valueLabel]}
+												<option value={valueKey}>{valueLabel}</option>
+											{/each}
+										</select>
+									{/if}
 								{/each}
 							{/if}
 							{#if !oneMaxPerLine(data.product) && amountAvailable > 0}
@@ -749,54 +1054,141 @@
 								</label>
 							{/if}
 							{#if data.product.bookingSpec}
-								<ScheduleWidgetCalendar
-									schedule={{
-										_id: productToScheduleId(data.product._id),
-										events: [],
-										allowSubscription: false,
-										pastEventDelay: 0
-									}}
-									bind:selectedDate
-									isDayDisabled={(date) => computeDurations(date, events).length === 0}
-								/>
-								{t('product.booking.timezone', {
-									timeZone: data.product.bookingSpec.schedule.timezone
-								})}
-								{#if durations.length}
-									<label class="form-label">
-										{t('product.booking.duration')}
-										<select class="form-input" bind:value={durationMinutes} name="durationMinutes">
-											{#each durations as duration}
-												<option value={duration.duration}
-													>{duration.duration >= 60
-														? t('product.booking.hour', {
-																count: Math.floor(duration.duration / 60)
-														  })
-														: ''}
-													{duration.duration % 60 > 0
-														? t('product.booking.minute', { count: duration.duration % 60 })
-														: ''}
-												</option>
-											{/each}
-										</select>
-									</label>
+								{#if is24HourSlot}
+									<!-- 24-hour slot mode: date range selection -->
+									<p class="text-sm text-gray-600 mb-2">
+										{t('product.booking.selectDateRange')}
+									</p>
+									{#if sameDayBlockedReason === 'cutoffPassed'}
+										<p class="text-sm text-gray-500 mb-2">
+											{t('product.booking.sameDay.cutoffPassed', {
+												maxHour: data.product.bookingSpec?.sameDayBookingMaxHour ?? '14:00'
+											})}
+										</p>
+									{:else if sameDayBlockedReason === 'disabled'}
+										<p class="text-sm text-gray-500 mb-2">
+											{t('product.booking.sameDay.disabled')}
+										</p>
+									{/if}
+									<ScheduleWidgetCalendar
+										schedule={calendarSchedule}
+										bind:selectedDate
+										bind:selectedEndDate
+										rangeMode={true}
+										isDayDisabled={isDayUnavailable}
+										maxRangeDays={data.product.bookingSpec?.maxBookableDays ?? 0}
+									/>
+									{#if data.product.bookingSpec?.maxBookableDays}
+										<p class="text-sm text-gray-500">
+											{t('product.booking.maxRangeInfo', {
+												days: data.product.bookingSpec.maxBookableDays
+											})}
+										</p>
+									{/if}
+									{t('product.booking.timezone', {
+										timeZone: data.product.bookingSpec.schedule.timezone
+									})}
+									{#if selectedDate && availableDatesInRange.length > 0}
+										<p class="font-medium mt-2">
+											{#if selectedEndDate && !isSameDay(selectedDate, selectedEndDate)}
+												{t('product.booking.selectedRangeWithAvailable', {
+													totalDays: selectedRangeDays,
+													availableDays: availableDatesInRange.length,
+													dates: formatBookedDates(availableDatesInRange)
+												})}
+											{:else}
+												{t('product.booking.selectedDate', {
+													date: selectedDate.toLocaleDateString($locale)
+												})}
+											{/if}
+										</p>
+									{:else if selectedDate}
+										<p class="font-medium mt-2 text-red-500">
+											{t('product.booking.noAvailableDays')}
+										</p>
+									{/if}
+									<input type="hidden" name="time" value={time} />
+									<input type="hidden" name="durationMinutes" value={durationMinutes} />
+									<input
+										type="hidden"
+										name="endDate"
+										value={selectedEndDate?.toISOString() ?? ''}
+									/>
+									<input
+										type="hidden"
+										name="bookedDates"
+										value={availableDatesInRange
+											.map((d) =>
+												data.product.bookingSpec
+													? toShopTzCalendarDayInstant(
+															d,
+															data.product.bookingSpec.schedule.timezone
+													  ).toISOString()
+													: d.toISOString()
+											)
+											.join(',')}
+									/>
+								{:else}
+									<!-- Hourly booking mode: single date + duration + time -->
+									<ScheduleWidgetCalendar
+										schedule={calendarSchedule}
+										bind:selectedDate
+										isDayDisabled={isDayUnavailable}
+									/>
+									{t('product.booking.timezone', {
+										timeZone: data.product.bookingSpec.schedule.timezone
+									})}
+									{#if durations.length}
+										<label class="form-label">
+											{t('product.booking.duration')}
+											<select
+												class="form-input"
+												bind:value={durationMinutes}
+												name="durationMinutes"
+											>
+												{#each durations as duration}
+													<option value={duration.duration}
+														>{duration.duration >= 60
+															? t('product.booking.hour', {
+																	count: Math.floor(duration.duration / 60)
+															  })
+															: ''}
+														{duration.duration % 60 > 0
+															? t('product.booking.minute', { count: duration.duration % 60 })
+															: ''}
+													</option>
+												{/each}
+											</select>
+										</label>
 
-									<label class="form-label">
-										{t('product.booking.time')}
-										<select class="form-input" bind:value={time} name="time">
-											{#each times as time}
-												<option value={time.date}>
-													<!-- todo: handle timezone here maybe -->
-													{new Date(
-														selectedDate.toJSON().slice(0, 11) + time.time
-													).toLocaleTimeString($locale, {
-														hour: 'numeric',
-														minute: 'numeric'
-													})}
-												</option>
-											{/each}
-										</select>
-									</label>
+										<label class="form-label">
+											{t('product.booking.time')}
+											<select
+												class="form-input"
+												bind:value={time}
+												name="time"
+												disabled={!times.length}
+											>
+												{#if !times.length}
+													<option value="" disabled selected
+														>No available time slots for this date</option
+													>
+												{:else if selectedDate}
+													{#each times as time}
+														<option value={time.date}>
+															<!-- todo: handle timezone here maybe -->
+															{new Date(
+																selectedDate.toJSON().slice(0, 11) + time.time
+															).toLocaleTimeString($locale, {
+																hour: 'numeric',
+																minute: 'numeric'
+															})}
+														</option>
+													{/each}
+												{/if}
+											</select>
+										</label>
+									{/if}
 								{/if}
 							{/if}
 							{#if data.product.deposit}
@@ -823,6 +1215,21 @@
 							{#if errorMessage}
 								<p class="text-red-500">{errorMessage}</p>
 							{/if}
+							{#if data.product.hasSellDisclaimer && data.product.sellDisclaimer && amountAvailable > 0 && !(data.cartMaxSeparateItems && data.cart.items.length === data.cartMaxSeparateItems)}
+								<p class="text-xl font-bold">{data.product.sellDisclaimer.title}</p>
+								<p>{data.product.sellDisclaimer.reason}</p>
+								<label class="checkbox-labe col-span-3">
+									<input
+										type="checkbox"
+										class="form-checkbox"
+										form="checkout"
+										name="acceptRestriction"
+										bind:checked={acceptRestriction}
+										required
+									/>
+									{t('ageWarning.agreement')}
+								</label>
+							{/if}
 							{#if amountAvailable === 0}
 								<p class="text-red-500">
 									<span class="font-bold">{t('product.outOfStock')}</span>
@@ -834,21 +1241,6 @@
 									{t('cart.reachedMaxPerLine')}
 								</p>
 							{:else if data.showCheckoutButton}
-								{#if data.product.hasSellDisclaimer && data.product.sellDisclaimer}
-									<p class="text-xl font-bold">{data.product.sellDisclaimer.title}</p>
-									<p>{data.product.sellDisclaimer.reason}</p>
-									<label class="checkbox-labe col-span-3">
-										<input
-											type="checkbox"
-											class="form-checkbox"
-											form="checkout"
-											name="acceptRestriction"
-											bind:checked={acceptRestriction}
-											required
-										/>
-										{t('ageWarning.agreement')}
-									</label>
-								{/if}
 								{@const cannotOrderPhysicalProduct = data.product.shipping
 									? !!data.physicalCartMinAmount &&
 									  data.product.price.amount * quantity <=
@@ -899,76 +1291,33 @@
 					</p>
 				{/if}
 				{#if data.product.cta}
+					{@const showFallbackCta =
+						!canBuy ||
+						amountAvailable <= 0 ||
+						(data.cartMaxSeparateItems && data.cart.items.length === data.cartMaxSeparateItems)}
 					{#each data.product.cta as cta}
-						{#if !cta.fallback}
-							{#if cta.downloadLink}
-								<a
-									href={cta.href.startsWith('http') || cta.href.includes('/')
-										? cta.href
-										: `/${cta.href}`}
-									class="btn body-cta body-secondaryCTA h-auto min-h-[2em] break-words hyphens-auto text-center {!cta.label.includes(
-										' '
-									)
-										? 'break-all'
-										: ''} "
-									target={cta.href.startsWith('http') ? '_blank' : '_self'}
-									download={cta.downloadLink}
-								>
-									{cta.label}
-								</a>
-							{:else}
-								<a
-									href={cta.href.startsWith('http') || cta.href.includes('/')
-										? cta.href
-										: `/${cta.href}`}
-									class="btn body-cta body-secondaryCTA h-auto min-h-[2em] break-words hyphens-auto text-center {!cta.label.includes(
-										' '
-									)
-										? 'break-all'
-										: ''} "
-									target={cta.href.startsWith('http') ? '_blank' : '_self'}
-								>
-									{cta.label}
-								</a>
-							{/if}
-						{:else if !canBuy || amountAvailable <= 0 || (data.cartMaxSeparateItems && data.cart.items.length === data.cartMaxSeparateItems)}
-							{#if cta.downloadLink}
-								<a
-									href={cta.href.startsWith('http') || cta.href.includes('/')
-										? cta.href
-										: `/${cta.href}`}
-									class="btn body-cta body-secondaryCTA h-auto min-h-[2em] break-words hyphens-auto text-center {!cta.label.includes(
-										' '
-									)
-										? 'break-all'
-										: ''} "
-									target={cta.href.startsWith('http') ? '_blank' : '_self'}
-									download={cta.downloadLink}
-								>
-									{cta.label}
-								</a>
-							{:else}
-								<a
-									href={cta.href.startsWith('http') || cta.href.includes('/')
-										? cta.href
-										: `/${cta.href}`}
-									class="btn body-cta body-secondaryCTA h-auto min-h-[2em] break-words hyphens-auto text-center {!cta.label.includes(
-										' '
-									)
-										? 'break-all'
-										: ''} "
-									target={cta.href.startsWith('http') ? '_blank' : '_self'}
-								>
-									{cta.label}
-								</a>
-							{/if}
+						{@const ctaHref = safeHref(cta.href)}
+						{@const isExternal = cta.href.startsWith('http')}
+						{#if !cta.fallback || showFallbackCta}
+							<a
+								href={ctaHref}
+								class="btn body-cta body-secondaryCTA h-auto min-h-[2em] break-words hyphens-auto text-center {!cta.label.includes(
+									' '
+								)
+									? 'break-all'
+									: ''}"
+								target={isExternal ? '_blank' : '_self'}
+								download={cta.downloadLink || null}
+							>
+								{cta.label}
+							</a>
 						{/if}
 					{/each}
 				{/if}
 
 				<div class="prose body-secondaryText block lg:hidden">
 					<!-- eslint-disable svelte/no-at-html-tags -->
-					{@html marked(data.product.description.replaceAll('<', '&lt;'))}
+					{@html renderMarkdown(data.product.description)}
 				</div>
 			</div>
 		</div>
@@ -992,10 +1341,11 @@
 			countdowns={data.productCMSAfter.countdowns}
 			galleries={data.productCMSAfter.galleries}
 			leaderboards={data.productCMSAfter.leaderboards}
+			searchlists={data.productCMSAfter.searchlists}
 			schedules={data.productCMSAfter.schedules}
 			class={data.product.mobile?.hideContentAfter || data.hideCmsZonesOnMobile
-				? 'hidden lg:block'
-				: ''}
+				? 'prose max-w-full hidden lg:block'
+				: 'prose max-w-full'}
 		/>
 	{/if}
 </main>
@@ -1003,8 +1353,12 @@
 <style>
 	/* Note, in recent version of tailwind, probably doable with lg:has-hover:overflow-visible */
 	@media (min-width: 1024px) {
-		.overflow-if-child-hovered-lg:has(:hover) {
+		/* Global because the class is applied from an interpolated `class=` string: Svelte
+		   cannot see the match statically and would prune the rule out of the bundle. */
+		:global(.overflow-if-child-hovered-lg:has(:hover)) {
 			overflow: visible;
+			position: relative;
+			z-index: 50;
 		}
 	}
 </style>

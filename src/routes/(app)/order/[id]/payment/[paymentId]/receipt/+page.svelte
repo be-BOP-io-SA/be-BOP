@@ -1,14 +1,15 @@
 <script lang="ts">
 	import Picture from '$lib/components/Picture.svelte';
+	import { productLabelWithVariations } from '$lib/types/Product';
 	import PriceTag from '$lib/components/PriceTag.svelte';
 	import Trans from '$lib/components/Trans.svelte';
 	import { useI18n } from '$lib/i18n.js';
-	import { invoiceNumberVariables } from '$lib/types/Order.js';
+	import { invoiceNumberVariables, orderIndividualItemPrice } from '$lib/types/Order.js';
 	import { fixCurrencyRounding } from '$lib/utils/fixCurrencyRounding';
 	import { sum } from '$lib/utils/sum.js';
 	import { sumCurrency } from '$lib/utils/sumCurrency.js';
-	import { differenceInMinutes } from 'date-fns';
-	import { marked } from 'marked';
+	import { renderMarkdown } from '$lib/utils/markdown';
+	import { computePriceForDisplay } from '$lib/types/Currency';
 
 	export let data;
 
@@ -84,6 +85,23 @@
 		amount: data.order.currencySnapshot.main.discount?.amount
 			? fixCurrencyRounding(totalWithoutDiscountNoTax.amount - totalNoTax.amount, currency)
 			: 0
+	};
+
+	// Per-item discount (POS per-item discounts applied to individual items)
+	const perItemDiscountNoTax = {
+		currency,
+		amount: fixCurrencyRounding(
+			data.order.items.reduce((sum, item) => {
+				if (!item.discountPercentage) {
+					return sum;
+				}
+				const undiscountedUnit =
+					item.currencySnapshot.main.customPrice?.amount ?? item.currencySnapshot.main.price.amount;
+				const paidQty = item.quantity - (item.freeQuantity ?? 0);
+				return sum + undiscountedUnit * paidQty * (item.discountPercentage / 100);
+			}, 0),
+			currency
+		)
 	};
 </script>
 
@@ -187,47 +205,53 @@
 		</thead>
 		<tbody>
 			{#each data.order.items as item, i}
-				{@const price =
-					(item.currencySnapshot.main.customPrice?.amount ??
-						item.currencySnapshot.main.price.amount) *
-					(item.booking && item.product.bookingSpec
-						? differenceInMinutes(item.booking.end, item.booking.start) /
-						  item.product.bookingSpec.slotMinutes
-						: 1) *
-					(item.discountPercentage ? (100 - item.discountPercentage) / 100 : 1)}
-				<!--{@const unitPrice = price / item.quantity}-->
 				{@const priceCurrency =
 					item.currencySnapshot.main.customPrice?.currency ??
 					item.currencySnapshot.main.price.currency}
+				{@const unitPrice = orderIndividualItemPrice(item, 'main')}
+				{@const paidQuantity = item.quantity - (item.freeQuantity ?? 0)}
+				{@const totalPrice = unitPrice * paidQuantity}
+				{@const vatRate = item.vatRate ?? 0}
+				{@const vatAmount = (totalPrice * vatRate) / 100}
+				{@const totalWithVat = computePriceForDisplay(totalPrice + vatAmount, priceCurrency).amount}
 				<tr style:background-color={i % 2 === 0 ? '#fef2cc' : '#e7e6e6'}>
 					<td class="text-center border border-white px-2">{i + 1}</td>
 					<td class="text-center border border-white px-2"
-						>{item.chosenVariations
-							? item.product.name +
-							  ' - ' +
-							  Object.entries(item.chosenVariations)
-									.map(([key, value]) => item.product.variationLabels?.values[key][value])
-									.join(' - ')
-							: item.product.name}</td
+						>{productLabelWithVariations(item.product, item.chosenVariations)}</td
 					>
-					<td class="text-center border border-white px-2">{item.quantity}</td>
+					<td class="text-center border border-white px-2"
+						>{paidQuantity}
+						{item.freeQuantity ? '+' + item.freeQuantity : ''}</td
+					>
 					<td class="text-center border border-white px-2">
-						<PriceTag amount={price} currency={priceCurrency} inline />
+						{#if item.discountPercentage}
+							{@const originalUnitPrice =
+								item.currencySnapshot.main.customPrice?.amount ??
+								item.currencySnapshot.main.price.amount}
+							<div class="flex flex-col items-center gap-0.5">
+								<span class="text-xs text-red-600 font-bold"
+									>-{Number.isInteger(item.discountPercentage)
+										? item.discountPercentage
+										: item.discountPercentage.toFixed(1)}%</span
+								>
+								<PriceTag
+									amount={originalUnitPrice}
+									currency={priceCurrency}
+									inline
+									class="line-through text-gray-500 text-sm"
+								/>
+								<PriceTag amount={unitPrice} currency={priceCurrency} inline />
+							</div>
+						{:else}
+							<PriceTag amount={unitPrice} currency={priceCurrency} inline />
+						{/if}
 					</td>
-					<td class="text-center border border-white px-2">{item.vatRate ?? 0}%</td>
+					<td class="text-center border border-white px-2">{vatRate}%</td>
 					<td class="text-center border border-white px-2">
-						<PriceTag
-							amount={((price * (item.vatRate ?? 0)) / 100) * item.quantity}
-							currency={priceCurrency}
-							inline
-						/>
+						<PriceTag amount={vatAmount} currency={priceCurrency} inline />
 					</td>
 					<td class="text-right border border-white px-2">
-						<PriceTag
-							amount={(price + (price * (item.vatRate ?? 0)) / 100) * item.quantity}
-							currency={priceCurrency}
-							inline
-						/>
+						<PriceTag amount={totalWithVat} currency={priceCurrency} inline />
 					</td>
 				</tr>
 			{/each}
@@ -235,90 +259,105 @@
 	</table>
 
 	<table class="mt-4 border-collapse">
-		{#if data.order.shippingPrice && data.order.currencySnapshot.main.shippingPrice?.amount}
-			<tr style:background-color="#e7e6e6">
-				<td class="border border-white px-2 text-right">{t('checkout.deliveryFees')}</td>
-				<td class="border border-white px-2 text-right whitespace-nowrap">
-					<PriceTag
-						amount={data.order.currencySnapshot.main.shippingPrice.amount}
-						currency={data.order.currencySnapshot.main.shippingPrice.currency}
-						inline
-					/>
-				</td>
-			</tr>
-		{/if}
-		{#if discountNoTax.amount}
-			<tr style:background-color="#e7e6e6">
-				<td class="border border-white px-2 text-right">{t('order.receipt.discountExcVat')}</td>
-				<td class="border border-white px-2 text-right whitespace-nowrap">
-					<PriceTag amount={-discountNoTax.amount} currency={discountNoTax.currency} inline />
-				</td>
-			</tr>
-		{/if}
-		<tr style:background-color="#fef2cc">
-			<td class="border border-white px-2 text-right" style="width: 70%"
-				>{t('order.receipt.totalExcVat')}</td
-			>
-			<td class="border border-white px-2 text-right whitespace-nowrap">
-				<PriceTag amount={totalNoTax.amount} {currency} inline />
-			</td>
-		</tr>
-		<tr style:background-color="#e7e6e6">
-			<td class="border border-white px-2 text-right">{t('order.receipt.totalVat')}</td>
-			<td class="border border-white px-2 text-right whitespace-nowrap">
-				<PriceTag amount={totalVat.amount} currency={totalVat.currency} inline />
-			</td>
-		</tr>
-		<tr style:background-color="#aeaaaa" class="text-white font-bold">
-			<td class="border border-white px-2 text-right">{t('order.receipt.totalInclVat')}</td>
-			<td class="border border-white px-2 whitespace-nowrap text-right">
-				<PriceTag
-					amount={data.order.currencySnapshot.main.totalPrice.amount}
-					currency={data.order.currencySnapshot.main.totalPrice.currency}
-					inline
-				/>
-			</td>
-		</tr>
-		{#if data.payment.currencySnapshot.main.previouslyPaid?.amount}
-			<tr style:background-color="#aeaaaa" class="text-white font-bold">
-				<td class="border border-white px-2 text-right">{t('order.receipt.alreadyPaidAmount')}</td>
-				<td class="border border-white px-2 whitespace-nowrap text-right">
-					<PriceTag
-						amount={data.payment.currencySnapshot.main.previouslyPaid.amount}
-						currency={data.payment.currencySnapshot.main.previouslyPaid.currency}
-						inline
-					/>
-				</td>
-			</tr>
-		{/if}
-		{#if data.payment.currencySnapshot.main.price.amount !== data.order.currencySnapshot.main.totalPrice.amount}
-			<tr style:background-color="#aeaaaa" class="text-white font-bold">
-				<td class="border border-white px-2 text-right"
-					>{finalInvoice
-						? t('order.receipt.partialAmount')
-						: t('order.receipt.partialAmountPre')}</td
+		<tbody>
+			{#if data.order.shippingPrice && data.order.currencySnapshot.main.shippingPrice?.amount}
+				<tr style:background-color="#e7e6e6">
+					<td class="border border-white px-2 text-right">{t('checkout.deliveryFees')}</td>
+					<td class="border border-white px-2 text-right whitespace-nowrap">
+						<PriceTag
+							amount={data.order.currencySnapshot.main.shippingPrice.amount}
+							currency={data.order.currencySnapshot.main.shippingPrice.currency}
+							inline
+						/>
+					</td>
+				</tr>
+			{/if}
+			{#if discountNoTax.amount}
+				<tr style:background-color="#e7e6e6">
+					<td class="border border-white px-2 text-right">{t('order.receipt.discountExcVat')}</td>
+					<td class="border border-white px-2 text-right whitespace-nowrap">
+						<PriceTag amount={-discountNoTax.amount} currency={discountNoTax.currency} inline />
+					</td>
+				</tr>
+			{/if}
+			{#if perItemDiscountNoTax.amount > 0}
+				<tr style:background-color="#e7e6e6">
+					<td class="border border-white px-2 text-right">{t('order.receipt.discountExcVat')}</td>
+					<td class="border border-white px-2 text-right whitespace-nowrap">
+						<PriceTag
+							amount={-perItemDiscountNoTax.amount}
+							currency={perItemDiscountNoTax.currency}
+							inline
+						/>
+					</td>
+				</tr>
+			{/if}
+			<tr style:background-color="#fef2cc">
+				<td class="border border-white px-2 text-right" style="width: 70%"
+					>{t('order.receipt.totalExcVat')}</td
 				>
-				<td class="border border-white px-2 whitespace-nowrap text-right">
-					<PriceTag
-						amount={data.payment.currencySnapshot.main.price.amount}
-						currency={data.payment.currencySnapshot.main.price.currency}
-						inline
-					/>
+				<td class="border border-white px-2 text-right whitespace-nowrap">
+					<PriceTag amount={totalNoTax.amount} {currency} inline />
 				</td>
 			</tr>
-		{/if}
-		{#if data.payment.currencySnapshot.main.remainingToPay?.amount}
+			<tr style:background-color="#e7e6e6">
+				<td class="border border-white px-2 text-right">{t('order.receipt.totalVat')}</td>
+				<td class="border border-white px-2 text-right whitespace-nowrap">
+					<PriceTag amount={totalVat.amount} currency={totalVat.currency} inline />
+				</td>
+			</tr>
 			<tr style:background-color="#aeaaaa" class="text-white font-bold">
-				<td class="border border-white px-2 text-right">{t('order.receipt.remainingAmount')}</td>
+				<td class="border border-white px-2 text-right">{t('order.receipt.totalInclVat')}</td>
 				<td class="border border-white px-2 whitespace-nowrap text-right">
 					<PriceTag
-						amount={data.payment.currencySnapshot.main.remainingToPay.amount}
-						currency={data.payment.currencySnapshot.main.remainingToPay.currency}
+						amount={data.order.currencySnapshot.main.totalPrice.amount}
+						currency={data.order.currencySnapshot.main.totalPrice.currency}
 						inline
 					/>
 				</td>
 			</tr>
-		{/if}
+			{#if data.payment.currencySnapshot.main.previouslyPaid?.amount}
+				<tr style:background-color="#aeaaaa" class="text-white font-bold">
+					<td class="border border-white px-2 text-right">{t('order.receipt.alreadyPaidAmount')}</td
+					>
+					<td class="border border-white px-2 whitespace-nowrap text-right">
+						<PriceTag
+							amount={data.payment.currencySnapshot.main.previouslyPaid.amount}
+							currency={data.payment.currencySnapshot.main.previouslyPaid.currency}
+							inline
+						/>
+					</td>
+				</tr>
+			{/if}
+			{#if data.payment.currencySnapshot.main.price.amount !== data.order.currencySnapshot.main.totalPrice.amount}
+				<tr style:background-color="#aeaaaa" class="text-white font-bold">
+					<td class="border border-white px-2 text-right"
+						>{finalInvoice
+							? t('order.receipt.partialAmount')
+							: t('order.receipt.partialAmountPre')}</td
+					>
+					<td class="border border-white px-2 whitespace-nowrap text-right">
+						<PriceTag
+							amount={data.payment.currencySnapshot.main.price.amount}
+							currency={data.payment.currencySnapshot.main.price.currency}
+							inline
+						/>
+					</td>
+				</tr>
+			{/if}
+			{#if data.payment.currencySnapshot.main.remainingToPay?.amount}
+				<tr style:background-color="#aeaaaa" class="text-white font-bold">
+					<td class="border border-white px-2 text-right">{t('order.receipt.remainingAmount')}</td>
+					<td class="border border-white px-2 whitespace-nowrap text-right">
+						<PriceTag
+							amount={data.payment.currencySnapshot.main.remainingToPay.amount}
+							currency={data.payment.currencySnapshot.main.remainingToPay.currency}
+							inline
+						/>
+					</td>
+				</tr>
+			{/if}
+		</tbody>
 	</table>
 
 	{#if data.order.vatFree?.reason}
@@ -328,16 +367,20 @@
 	{/if}
 
 	<div class="mt-4">
-		{t('order.paidWith.' + data.payment.method, {
-			paymentCurrency: data.payment.price.currency,
-			mainCurrency: data.payment.currencySnapshot.accounting
-				? data.payment.currencySnapshot.accounting?.price.currency
-				: data.payment.currencySnapshot.main.price.currency,
-			exchangeRate:
-				(data.payment.currencySnapshot.accounting
-					? data.payment.currencySnapshot.accounting?.price.amount
-					: data.payment.currencySnapshot.main.price.amount) / data.payment.price.amount
-		})}
+		{#if data.payment.method === 'custom' && data.payment.customPaymentMethod?.label}
+			{t('order.paidWith.customNamed', { label: data.payment.customPaymentMethod.label })}
+		{:else}
+			{t('order.paidWith.' + data.payment.method, {
+				paymentCurrency: data.payment.price.currency,
+				mainCurrency: data.payment.currencySnapshot.accounting
+					? data.payment.currencySnapshot.accounting?.price.currency
+					: data.payment.currencySnapshot.main.price.currency,
+				exchangeRate:
+					(data.payment.currencySnapshot.accounting
+						? data.payment.currencySnapshot.accounting?.price.amount
+						: data.payment.currencySnapshot.main.price.amount) / data.payment.price.amount
+			})}
+		{/if}
 	</div>
 
 	<div class="mt-4">
@@ -351,32 +394,32 @@
 		<div class="mt-4 text-right">
 			<h2 class="text-xl">{t('order.receipt.bankInfo')} :</h2>
 			<table class="ml-auto">
-				{#if identity.bank.accountHolder}
-					<tr>
-						<td class="px-2">{t('order.receipt.accountHolder')}</td>
-						<td>
-							{identity.bank.accountHolder}
-						</td>
-					</tr>
-				{/if}
-				{#if identity.bank.accountHolderAddress}
-					<tr>
-						<td class="px-2">{t('order.receipt.accountHolderAddress')}</td>
-						<td>{identity.bank.accountHolderAddress}</td>
-					</tr>
-				{/if}
-				<tr><td class="px-2">IBAN</td><td>{identity.bank.iban}</td></tr>
-				<tr><td class="px-2">BIC</td><td>{identity.bank.bic}</td></tr>
+				<tbody>
+					{#if identity.bank.accountHolder}
+						<tr>
+							<td class="px-2">{t('order.receipt.accountHolder')}</td>
+							<td>
+								{identity.bank.accountHolder}
+							</td>
+						</tr>
+					{/if}
+					{#if identity.bank.accountHolderAddress}
+						<tr>
+							<td class="px-2">{t('order.receipt.accountHolderAddress')}</td>
+							<td>{identity.bank.accountHolderAddress}</td>
+						</tr>
+					{/if}
+					<tr><td class="px-2">IBAN</td><td>{identity.bank.iban}</td></tr>
+					<tr><td class="px-2">BIC</td><td>{identity.bank.bic}</td></tr>
+				</tbody>
 			</table>
 		</div>
 	{/if}
 
 	{#if data.order.receiptNote}
 		<div class="mt-4 text-center">
-			<p>
-				<!-- eslint-disable svelte/no-at-html-tags -->
-				{@html marked(data.order.receiptNote.replaceAll('<', '&lt;'))}
-			</p>
+			<!-- eslint-disable svelte/no-at-html-tags -->
+			{@html renderMarkdown(data.order.receiptNote)}
 		</div>
 	{/if}
 </div>

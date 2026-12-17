@@ -19,7 +19,8 @@
 		CmsCountdown,
 		CmsGallery,
 		CmsLeaderboard,
-		CmsSchedule
+		CmsSchedule,
+		CmsSearchlist
 	} from '$lib/server/cms';
 	import SpecificationWidget from './SpecificationWidget.svelte';
 	import ContactForm from './ContactForm.svelte';
@@ -30,10 +31,17 @@
 	import LeaderBoardWidget from './LeaderBoardWidget.svelte';
 	import CurrencyCalculator from './CurrencyCalculator.svelte';
 	import ScheduleWidget from './ScheduleWidget.svelte';
+	import Searchlist from './Searchlist.svelte';
 	import { groupBy } from '$lib/utils/group-by';
 	import { get } from '$lib/utils/get';
 
 	export let products: CmsProduct[];
+	export let externalProducts: Array<
+		import('$lib/components/ProductWidget/ProductWidgetProduct').ProductWidgetProduct & {
+			externalUrl: string;
+			pictures: import('$lib/types/Picture').Picture[];
+		}
+	> = [];
 	export let pictures: CmsPicture[];
 	export let challenges: CmsChallenge[];
 	export let tokens: CmsTokens;
@@ -51,6 +59,7 @@
 	export let galleries: CmsGallery[];
 	export let leaderboards: CmsLeaderboard[];
 	export let schedules: CmsSchedule[];
+	export let searchlists: CmsSearchlist[] = [];
 
 	let classNames = '';
 	export { classNames as class };
@@ -66,6 +75,9 @@
 	);
 
 	$: productById = Object.fromEntries(products.map((product) => [product._id, product]));
+	$: externalProductById = Object.fromEntries(
+		externalProducts.map((product) => [product.externalUrl, product])
+	);
 	$: digitalFilesByProduct = Object.fromEntries(
 		digitalFiles.map((digitalFile) => [digitalFile.productId, digitalFile])
 	);
@@ -77,6 +89,7 @@
 	$: sliderById = Object.fromEntries(sliders.map((slider) => [slider._id, slider]));
 	$: tagById = Object.fromEntries(tags.map((tag) => [tag._id, tag]));
 	$: scheduleById = Object.fromEntries(schedules.map((schedule) => [schedule._id, schedule]));
+	$: searchlistById = Object.fromEntries(searchlists.map((s) => [s._id, s]));
 
 	$: picturesByTag = groupBy(
 		pictures.filter((picture): picture is SetRequired<Picture, 'tag'> => !!picture.tag),
@@ -145,19 +158,32 @@
 </script>
 
 <div class={tokens.mobile ? 'hidden lg:contents' : 'contents'}>
-	<div class="prose max-w-full {classNames}">
+	<div class={classNames}>
 		{#each tokens.desktop as token}
-			{#if token.type === 'productWidget' && productById[token.slug]}
-				<ProductWidget
-					product={productById[token.slug]}
-					pictures={picturesByProduct[token.slug] ?? []}
-					hasDigitalFiles={digitalFilesByProduct[token.slug] !== null}
-					displayOption={token.display}
-					canBuy={hasPosOptions
-						? productById[token.slug].actionSettings.retail.canBeAddedToBasket
-						: productById[token.slug].actionSettings.eShop.canBeAddedToBasket}
-					class="not-prose my-5"
-				/>
+			{#if token.type === 'productWidget'}
+				{#if token.slug && productById[token.slug]}
+					<ProductWidget
+						product={productById[token.slug]}
+						pictures={picturesByProduct[token.slug] ?? []}
+						hasDigitalFiles={digitalFilesByProduct[token.slug] !== null}
+						displayOption={token.display}
+						canBuy={hasPosOptions
+							? productById[token.slug].actionSettings.retail.canBeAddedToBasket
+							: productById[token.slug].actionSettings.eShop.canBeAddedToBasket}
+						class="not-prose my-5"
+					/>
+				{:else if token.externalUrl && externalProductById[token.externalUrl]}
+					{@const externalProduct = externalProductById[token.externalUrl]}
+					<ProductWidget
+						product={externalProduct}
+						pictures={externalProduct.pictures ?? []}
+						hasDigitalFiles={false}
+						displayOption={token.display}
+						canBuy={false}
+						externalUrl={token.externalUrl}
+						class="not-prose my-5"
+					/>
+				{/if}
 			{:else if token.type === 'tagProducts' && productsByTag(token.slug)}
 				{#each productsByTag(token.slug, token.by ?? '', token.sort) as product}
 					<ProductWidget
@@ -225,7 +251,7 @@
 				{:else}
 					<PictureComponent picture={pictureById[token.slug]} class="my-5 lg:hidden block" />
 				{/if}
-			{:else if token.type === 'leaderboardWidget'}
+			{:else if token.type === 'leaderboardWidget' && leaderboardById[token.slug]}
 				<LeaderBoardWidget
 					leaderboard={leaderboardById[token.slug]}
 					{pictures}
@@ -247,6 +273,22 @@
 					displayOption={token.display}
 					class="not-prose my-5"
 				/>
+			{:else if token.type === 'searchlistWidget' && searchlistById[token.slug]}
+				<Searchlist
+					class="not-prose my-5"
+					searchlist={searchlistById[token.slug]}
+					state={searchlistById[token.slug].state}
+					products={searchlistById[token.slug].products}
+					picturesByProductId={searchlistById[token.slug].picturesByProductId}
+					digitalFilesByProductId={searchlistById[token.slug].digitalFilesByProductId}
+					hasPosOptions={!!hasPosOptions}
+					total={searchlistById[token.slug].total}
+					totalPages={searchlistById[token.slug].totalPages}
+					basePath={searchlistById[token.slug].basePath}
+					allowedTags={searchlistById[token.slug].allowedTags}
+					displayVatIncluded={searchlistById[token.slug].displayVatIncluded}
+					embedded={true}
+				/>
 			{:else if token.type === 'html'}
 				<div class="my-5">
 					<!-- eslint-disable svelte/no-at-html-tags -->
@@ -258,19 +300,32 @@
 </div>
 {#if tokens.mobile}
 	<div class="contents lg:hidden">
-		<div class="prose max-w-full {classNames}">
+		<div class={classNames}>
 			{#each tokens.mobile as token}
-				{#if token.type === 'productWidget' && productById[token.slug]}
-					<ProductWidget
-						product={productById[token.slug]}
-						pictures={picturesByProduct[token.slug] ?? []}
-						hasDigitalFiles={digitalFilesByProduct[token.slug] !== null}
-						displayOption={token.display}
-						canBuy={hasPosOptions
-							? productById[token.slug].actionSettings.retail.canBeAddedToBasket
-							: productById[token.slug].actionSettings.eShop.canBeAddedToBasket}
-						class="not-prose my-5"
-					/>
+				{#if token.type === 'productWidget'}
+					{#if token.slug && productById[token.slug]}
+						<ProductWidget
+							product={productById[token.slug]}
+							pictures={picturesByProduct[token.slug] ?? []}
+							hasDigitalFiles={digitalFilesByProduct[token.slug] !== null}
+							displayOption={token.display}
+							canBuy={hasPosOptions
+								? productById[token.slug].actionSettings.retail.canBeAddedToBasket
+								: productById[token.slug].actionSettings.eShop.canBeAddedToBasket}
+							class="not-prose my-5"
+						/>
+					{:else if token.externalUrl && externalProductById[token.externalUrl]}
+						{@const externalProduct = externalProductById[token.externalUrl]}
+						<ProductWidget
+							product={externalProduct}
+							pictures={externalProduct.pictures ?? []}
+							hasDigitalFiles={false}
+							displayOption={token.display}
+							canBuy={false}
+							externalUrl={token.externalUrl}
+							class="not-prose my-5"
+						/>
+					{/if}
 				{:else if token.type === 'tagProducts' && productsByTag(token.slug)}
 					{#each productsByTag(token.slug) as product}
 						<ProductWidget
@@ -321,7 +376,7 @@
 					/>
 				{:else if token.type === 'pictureWidget'}
 					<PictureComponent picture={pictureById[token.slug]} class="my-5" />
-				{:else if token.type === 'leaderboardWidget'}
+				{:else if token.type === 'leaderboardWidget' && leaderboardById[token.slug]}
 					<LeaderBoardWidget
 						leaderboard={leaderboardById[token.slug]}
 						{pictures}

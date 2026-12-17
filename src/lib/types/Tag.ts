@@ -20,11 +20,14 @@ export interface TagTranslatableFields {
 export interface Tag extends Timestamps, TagTranslatableFields {
 	_id: string;
 	name: string;
-	family: 'creators' | 'events' | 'retailers' | 'temporal';
+	family?: string;
 	widgetUseOnly: boolean;
 	productTagging: boolean;
 	useLightDark: boolean;
+	reportingFilter: boolean;
+	printReceiptFilter: boolean;
 	cssOveride: string;
+	tagGroupId?: string;
 
 	translations?: Partial<Record<LanguageKey, Partial<TagTranslatableFields>>>;
 }

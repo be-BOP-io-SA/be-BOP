@@ -3,9 +3,11 @@ import { getUnixTime, subDays, subMinutes } from 'date-fns';
 import { collections } from '../database';
 import { processClosed } from '../process';
 import { setTimeout } from 'node:timers/promises';
-import { s3client } from '../s3';
-import { S3_BUCKET } from '$env/static/private';
+import { getS3Client } from '../s3';
+import { runtimeConfig } from '$lib/server/runtime-config';
 import { ObjectId } from 'mongodb';
+import { anonymizeOrderData } from '../orders';
+import { trimApiV1LogToCeiling } from '../api/v1/log';
 
 const lock = new Lock('cleanup');
 
@@ -27,9 +29,9 @@ async function cleanup() {
 				.toArray();
 
 			for (const file of expiredFiles) {
-				await s3client
+				await getS3Client()
 					.deleteObject({
-						Bucket: S3_BUCKET,
+						Bucket: runtimeConfig.s3.bucket,
 						Key: file.storage.key
 					})
 					.catch();
@@ -53,17 +55,17 @@ async function cleanup() {
 				.toArray();
 
 			for (const picture of expiredPictures) {
-				await s3client
+				await getS3Client()
 					.deleteObject({
-						Bucket: S3_BUCKET,
+						Bucket: runtimeConfig.s3.bucket,
 						Key: picture.storage.original.key
 					})
 					.catch();
 
 				for (const format of picture.storage.formats) {
-					await s3client
+					await getS3Client()
 						.deleteObject({
-							Bucket: S3_BUCKET,
+							Bucket: runtimeConfig.s3.bucket,
 							Key: format.key
 						})
 						.catch();
@@ -109,6 +111,53 @@ async function cleanup() {
 			}
 		} catch (err) {
 			console.error('Error during cleanup schedules', err);
+		}
+
+		try {
+			const { dataCleanup } = runtimeConfig;
+			if (dataCleanup.scheduled.enabled && dataCleanup.scheduled.delaySeconds > 0) {
+				const cutoffDate = new Date(Date.now() - dataCleanup.scheduled.delaySeconds * 1000);
+
+				const { orderStatuses } = dataCleanup.scheduled;
+
+				if (orderStatuses.length) {
+					const ordersToClean = await collections.orders
+						.find({
+							status: { $in: orderStatuses },
+							dataAnonymized: { $ne: true },
+							createdAt: { $lt: cutoffDate }
+						})
+						.project({ _id: 1 })
+						.limit(50)
+						.toArray();
+
+					for (const order of ordersToClean) {
+						await anonymizeOrderData(order._id);
+					}
+
+					if (ordersToClean.length) {
+						console.log(`Data cleanup: anonymized ${ordersToClean.length} orders`);
+					}
+				}
+
+				const deleteResult = await collections.personalInfo.deleteMany({
+					$or: [
+						{ updatedAt: { $lt: cutoffDate } },
+						{ updatedAt: { $exists: false }, createdAt: { $lt: cutoffDate } }
+					]
+				});
+				if (deleteResult.deletedCount) {
+					console.log(`Data cleanup: deleted ${deleteResult.deletedCount} personalInfo records`);
+				}
+			}
+		} catch (err) {
+			console.error('Error during data cleanup:', err);
+		}
+
+		try {
+			await trimApiV1LogToCeiling();
+		} catch (err) {
+			console.error('[api/v1] could not trim the call log', err);
 		}
 
 		await setTimeout(5_000);

@@ -1,6 +1,5 @@
 import type { LanguageKey } from '$lib/translations';
 import type { ObjectId } from 'mongodb';
-import type { Currency } from './Currency';
 import type { DeliveryFees } from './DeliveryFees';
 import type { Price } from './Order';
 import type { ProductActionSettings } from './ProductActionSettings';
@@ -8,7 +7,9 @@ import type { Tag } from './Tag';
 import type { Timestamps } from './Timestamps';
 import type { PaymentMethod } from '$lib/server/payment-methods';
 import { sumCurrency } from '$lib/utils/sumCurrency';
+import { toCurrency } from '$lib/utils/toCurrency';
 import type { PickDeep } from 'type-fest';
+import type { SubscriptionDuration } from './SubscriptionDuration';
 
 export interface ProductTranslatableFields {
 	name: string;
@@ -40,18 +41,27 @@ export interface ProductTranslatableFields {
 export interface Product extends Timestamps, ProductTranslatableFields {
 	_id: string;
 	alias: string[];
-	price: {
-		amount: number;
-		currency: Currency;
-	};
+	price: Price;
 	stock?: {
 		available: number;
 		total: number;
 		reserved: number;
 	};
+	stockReference?: {
+		productId: string;
+	};
 	vatProfileId?: ObjectId;
 	maxQuantityPerOrder?: number;
 	type: 'subscription' | 'resource' | 'donation';
+	subscriptionDuration?: SubscriptionDuration;
+	subscriptionReminderSeconds?: number;
+	pricingSchedule?: Array<{
+		value: number;
+		unit: SubscriptionDuration;
+		priceAmount: number;
+		reminderValue: number;
+		reminderUnit: SubscriptionDuration;
+	}>;
 	shipping: boolean;
 	deliveryFees?: DeliveryFees;
 	requireSpecificDeliveryFee?: boolean;
@@ -62,6 +72,18 @@ export interface Product extends Timestamps, ProductTranslatableFields {
 		 * Number of minutes for the price of the product.
 		 */
 		slotMinutes: number;
+		/** Maximum number of calendar days selectable in a date range booking. 0 or undefined = unlimited. */
+		maxBookableDays?: number;
+		/**
+		 * Whether the customer can book the current day. Only honored when slotMinutes is a full day
+		 * (24h). Defaults to false: today is not selectable. When true, see sameDayBookingMaxHour.
+		 */
+		allowSameDayBooking?: boolean;
+		/**
+		 * HH:mm cutoff (in the schedule's timezone) past which today is no longer bookable, when
+		 * allowSameDayBooking is true. Defaults to "14:00".
+		 */
+		sameDayBookingMaxHour?: string;
 		schedule: {
 			timezone: string; // eg "Europe/Berlin"
 			monday: {
@@ -133,11 +155,41 @@ export interface Product extends Timestamps, ProductTranslatableFields {
 		value: string;
 		price?: number;
 	}[];
+	/**
+	 * Per-family display options, keyed by the family id used in `variations[].name`.
+	 * A family absent from this record behaves as it always has: a dropdown on the product
+	 * page, and the chosen value shown to the customer.
+	 */
+	variationFamilies?: Record<
+		string,
+		{
+			/** No dropdown on the product page. The value can then only come from the URL. */
+			hiddenFromUI?: boolean;
+			/** Never shown to the customer: cart, mini-cart, add-to-cart popup, order summary. */
+			hiddenFromCustomer?: boolean;
+		}
+	>;
+	/**
+	 * What to do when the URL asks for a variation the product does not have, or leaves a
+	 * family hidden from the product page unset. `error` refuses the page; `ignore` drops the
+	 * bad parameter and falls back to a dropdown. Defaults to `error`.
+	 */
+	variationUrlPolicy?: 'error' | 'ignore';
 	hasSellDisclaimer?: boolean;
 	hideFromSEO?: boolean;
 	event?: {
 		beginsAt: Date;
 		endsAt: Date;
+	};
+	/**
+	 * Optional outbound webhook fired once the order containing this product transitions to
+	 * paid. Receiver verifies the request via an HMAC-SHA256 signature of the raw body using
+	 * `secret` as the key, transmitted in `X-Webhook-Signature: sha256=<hex>`. Fire-and-forget:
+	 * a network or 5xx failure is logged but not retried (issue #2646 is a PoC).
+	 */
+	paidOrderWebhook?: {
+		apiRoute: string;
+		secret: string;
 	};
 }
 
@@ -152,6 +204,16 @@ export const DEFAULT_MAX_QUANTITY_PER_ORDER = 10;
 export const POS_PRODUCT_PAGINATION = 10;
 export const PRODUCT_PAGINATION_LIMIT = 25;
 
+export const PRODUCT_LIST_ATTRIBUTES = [
+	'shipping',
+	'standalone',
+	'payWhatYouWant',
+	'free',
+	'isTicket',
+	'preorder',
+	'isBookingSlot'
+] as const;
+
 export function isPreorder(
 	availableDate: Date | undefined,
 	preorder: boolean | undefined
@@ -163,6 +225,18 @@ export function oneMaxPerLine(
 	p: PickDeep<Product, 'standalone' | 'type' | 'bookingSpec.slotMinutes'>
 ) {
 	return p.standalone || p.type === 'subscription' || p.bookingSpec;
+}
+
+/** Whether an amount a buyer chose is over the most the shop accepts for the product, if it set one. */
+export function exceedsMaximumPrice(
+	product: Pick<Product, 'maximumPrice'>,
+	chosen: Price
+): boolean {
+	return (
+		!!product.maximumPrice &&
+		toCurrency(chosen.currency, product.maximumPrice.amount, product.maximumPrice.currency) <
+			chosen.amount
+	);
 }
 export function productPriceWithVariations(
 	product: Pick<Product, 'name' | '_id' | 'price' | 'variations'>,
@@ -187,9 +261,98 @@ export function checkProductVariationsIntegrity(
 ) {
 	const variationNamesInDB = [...new Set(product.variations?.map((vari) => vari.name))];
 	const chosenVariationNames = Object.keys(chosenVariations ?? {});
+	// Checking the value too, not just the family: a family rendered without a dropdown can post
+	// an empty one.
 	const allVariationsChosen =
 		variationNamesInDB.length === chosenVariationNames.length &&
-		variationNamesInDB.every((name) => chosenVariationNames.includes(name));
+		variationNamesInDB.every(
+			(name) =>
+				product.variations?.some(
+					(variation) => variation.name === name && variation.value === chosenVariations?.[name]
+				)
+		);
 
-	return allVariationsChosen;
+	// Values matter as much as names: `productPriceWithVariations` bills an unknown pair as a
+	// zero surcharge, so accepting one would sell the product without its options.
+	const allValuesOffered = Object.entries(chosenVariations ?? {}).every(
+		([name, value]) =>
+			product.variations?.some((vari) => vari.name === name && vari.value === value)
+	);
+
+	return allVariationsChosen && allValuesOffered;
+}
+
+export type VariationUrlError =
+	| { reason: 'unknownFamily'; family: string }
+	| { reason: 'unknownValue'; family: string; value: string }
+	| { reason: 'missingHiddenFamily'; family: string };
+
+/**
+ * Reads variation choices off the query string: `?color=red&size=xxl`. The family is the id
+ * held in `variations[].name`, the value the id held in `variations[].value`.
+ *
+ * A family whose value comes from the URL loses its dropdown — the choice is already made.
+ * A family flagged `hiddenFromUI` has no dropdown at all, so the URL is its only source;
+ * leaving it unset is reported rather than silently yielding an unbuyable product.
+ *
+ * Only parameters naming a family the shop declared are judged. Anything else on the query
+ * string — a campaign tag, a tracking id — is none of this function's business, and treating
+ * it as a bad variation would make every marketing link break the product page.
+ */
+export function resolveVariationsFromUrl(
+	product: Pick<Product, 'variations' | 'variationFamilies'>,
+	searchParams: URLSearchParams
+): { forced: Record<string, string>; errors: VariationUrlError[] } {
+	const families = new Map<string, Set<string>>();
+	for (const variation of product.variations ?? []) {
+		const values = families.get(variation.name) ?? new Set<string>();
+		values.add(variation.value);
+		families.set(variation.name, values);
+	}
+
+	const forced: Record<string, string> = {};
+	const errors: VariationUrlError[] = [];
+
+	for (const [family, value] of searchParams) {
+		const values = families.get(family);
+		if (!values) {
+			if (product.variationFamilies?.[family]) {
+				errors.push({ reason: 'unknownFamily', family });
+			}
+			continue;
+		}
+		if (!values.has(value)) {
+			errors.push({ reason: 'unknownValue', family, value });
+			continue;
+		}
+		forced[family] = value;
+	}
+
+	for (const family of families.keys()) {
+		if (product.variationFamilies?.[family]?.hiddenFromUI && !(family in forced)) {
+			errors.push({ reason: 'missingHiddenFamily', family });
+		}
+	}
+
+	return { forced, errors };
+}
+
+/**
+ * Product name suffixed with the chosen variations the customer is allowed to see.
+ *
+ * Shared by every customer-facing listing so that a family hidden from the cart is hidden
+ * from all of them at once: cart, mini-cart, add-to-cart popup, order summary.
+ */
+export function productLabelWithVariations(
+	product: Pick<Product, 'name' | 'variationLabels' | 'variationFamilies'>,
+	chosenVariations: Record<string, string> | undefined
+): string {
+	if (!chosenVariations) {
+		return product.name;
+	}
+	const shown = Object.entries(chosenVariations)
+		.filter(([family]) => !product.variationFamilies?.[family]?.hiddenFromCustomer)
+		.map(([family, value]) => product.variationLabels?.values[family]?.[value] ?? value);
+
+	return shown.length ? `${product.name} - ${shown.join(' - ')}` : product.name;
 }

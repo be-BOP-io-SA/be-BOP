@@ -14,7 +14,8 @@
 		CmsCountdown,
 		CmsGallery,
 		CmsLeaderboard,
-		CmsSchedule
+		CmsSchedule,
+		CmsSearchlist
 	} from '$lib/server/cms';
 	import CmsDesign from './CmsDesign.svelte';
 
@@ -23,6 +24,7 @@
 		title: string;
 		shortDescription: string;
 		fullScreen: boolean;
+		displayRawContent?: boolean;
 		hideFromSEO?: boolean | undefined;
 		metas?: {
 			name: string;
@@ -30,6 +32,12 @@
 		}[];
 	};
 	export let products: CmsProduct[];
+	export let externalProducts: Array<
+		import('$lib/components/ProductWidget/ProductWidgetProduct').ProductWidgetProduct & {
+			externalUrl: string;
+			pictures: import('$lib/types/Picture').Picture[];
+		}
+	> = [];
 	export let pictures: CmsPicture[];
 	export let challenges: CmsChallenge[];
 	export let tokens: CmsTokens;
@@ -47,6 +55,7 @@
 	export let galleries: CmsGallery[];
 	export let leaderboards: CmsLeaderboard[];
 	export let schedules: CmsSchedule[];
+	export let searchlists: CmsSearchlist[] = [];
 
 	const { t } = useI18n();
 </script>
@@ -66,6 +75,7 @@
 {#if cmsPage.fullScreen}
 	<CmsDesign
 		{products}
+		{externalProducts}
 		{pictures}
 		{challenges}
 		{tokens}
@@ -82,11 +92,12 @@
 		{countdowns}
 		{galleries}
 		{leaderboards}
+		{searchlists}
 		{schedules}
-		class="body body-mainPlan"
+		class={cmsPage.displayRawContent ? '' : 'prose max-w-full body body-mainPlan'}
 	/>
 {:else}
-	<main class="mx-auto max-w-7xl px-6">
+	<main class={$page.data.displayFullWidthCmsPages ? 'px-10 w-full' : 'mx-auto max-w-7xl px-6'}>
 		{#if cmsPage._id === 'error' && $page.url.pathname !== '/error'}
 			<div class="mt-4 p-2 border-2 border-red-500 rounded text-center text-red-500 font-bold">
 				{t('error.404', { invalidUrl: $page.url.pathname })}
@@ -94,6 +105,7 @@
 		{/if}
 		<CmsDesign
 			{products}
+			{externalProducts}
 			{pictures}
 			{challenges}
 			{tokens}
@@ -110,8 +122,9 @@
 			{countdowns}
 			{galleries}
 			{leaderboards}
+			{searchlists}
 			{schedules}
-			class="body"
+			class={cmsPage.displayRawContent ? '' : 'prose max-w-full body'}
 		/>
 	</main>
 {/if}

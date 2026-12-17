@@ -21,6 +21,8 @@
 	import { slide } from 'svelte/transition';
 	import { exchangeRate } from '$lib/stores/exchangeRate';
 	import { currencies } from '$lib/stores/currencies';
+	import { cookieConsentVisible } from '$lib/stores/cookieConsentVisible';
+	import { sellerIdentity } from '$lib/stores/sellerIdentity';
 	import { useI18n } from '$lib/i18n';
 	import IconModeLight from '$lib/components/icons/IconModeLight.svelte';
 	import IconModeDark from '$lib/components/icons/IconModeDark.svelte';
@@ -33,9 +35,16 @@
 	import CmsDesign from '$lib/components/CmsDesign.svelte';
 	import { toCurrency } from '$lib/utils/toCurrency.js';
 	import IconSystem from '$lib/components/icons/IconSystem.svelte';
-	import { oneMaxPerLine } from '$lib/types/Product.js';
+	import { oneMaxPerLine, productLabelWithVariations } from '$lib/types/Product.js';
+	import { linkTarget, safeHref } from '$lib/utils/safeUrl';
 
 	export let data;
+
+	// Hide header/footer in POS mode on specific routes
+	$: hideHeaderFooter =
+		data.hasPosOptions &&
+		['/pos', '/order', '/checkout'].some((path) => $page.url.pathname.startsWith(path)) &&
+		$page.url.searchParams.get('returnTo')?.startsWith('/pos/touch');
 
 	let topMenuOpen = false;
 	let navMenuOpen = false;
@@ -47,9 +56,11 @@
 
 	$exchangeRate = data.exchangeRate;
 	$currencies = data.currencies;
+	$sellerIdentity = data.sellerIdentity ?? undefined;
 
 	$: $exchangeRate = data.exchangeRate;
 	$: $currencies = data.currencies;
+	$: $sellerIdentity = data.sellerIdentity ?? undefined;
 
 	$: items = data.cart.items;
 	$: deliveryFees =
@@ -131,12 +142,16 @@
 	We use data-sveltekit-preload-data="off" on header/footer links due to this: 	https://github.com/sveltejs/kit/issues/9508#issuecomment-1807200239
 -->
 
-<div data-sveltekit-preload-data={data.isMaintenance ? 'tap' : 'hover'} style="display: contents;">
+<div data-sveltekit-preload-data="tap" style="display: contents;">
 	{#if $page.data.layoutReset || $page.url.searchParams.get('display') === 'headless'}
 		<slot />
 	{:else}
-		<header class="header items-center flex h-[100px] print:hidden">
-			<div class="mx-auto max-w-7xl flex items-center gap-6 px-6 grow">
+		<header class="header items-center flex h-[100px] print:hidden" class:hidden={hideHeaderFooter}>
+			<div
+				class="{data.displayFullWidthHeader
+					? 'px-10 w-full'
+					: 'mx-auto max-w-7xl px-6'} flex items-center gap-6 grow"
+			>
 				<a class="flex items-center gap-4" href="/">
 					{#if data.logoPicture}
 						<Picture class="dark:hidden {logoClass}" picture={data.logoPicture} />
@@ -152,16 +167,14 @@
 						<span class="header-shopName font-bold text-[24px]">{data.brandName}</span>
 					{/if}
 				</a>
-				<span class="grow body-mainPlan" />
+				<span class="grow body-mainPlan"></span>
 				<nav class="flex gap-10 text-[22px] font-semibold header-tab">
 					{#each data.links.topbar as link}
 						<a
-							href={link.href.includes('/') || /^[a-zA-Z]+:/.test(link.href)
-								? link.href
-								: `/${link.href}`}
+							href={safeHref(link.href)}
 							class=" {data.notResponsive ? '' : 'hidden lg:inline'}"
 							data-sveltekit-preload-data="off"
-							target={/^[a-zA-Z]+:/.test(link.href) ? '_blank' : '_self'}
+							target={linkTarget(link.href)}
 						>
 							{link.label}
 						</a>
@@ -169,7 +182,7 @@
 				</nav>
 				<button
 					class="inline-flex flex-col justify-center {data.notResponsive ||
-					!data.links.topbar.length
+					(!data.links.topbar.length && !(data.mergeMobileMenus && data.links.navbar.length))
 						? 'hidden'
 						: 'lg:hidden'} cursor-pointer text-4xl transition header-tab"
 					class:rotate-90={topMenuOpen}
@@ -182,26 +195,43 @@
 		{#if topMenuOpen}
 			<nav
 				transition:slide
-				class="header print:hidden header-tab flex flex-col lg:hidden text-[22px] font-semibold border-x-0 border-b-0 border-opacity-25 border-t-1 border-white px-10 py-4"
+				class="header print:hidden header-tab flex flex-col lg:hidden text-[22px] font-semibold border-x-0 border-b-0 border-opacity-25 border-t-1 border-white px-10 py-4{data.mergeMobileMenus
+					? ' text-right'
+					: ''}"
+				class:hidden={hideHeaderFooter}
 			>
 				{#each data.links.topbar as link}
 					<a
 						class="py-4"
-						href={link.href.includes('/') || /^[a-zA-Z]+:/.test(link.href)
-							? link.href
-							: `/${link.href}`}
-						target={/^[a-zA-Z]+:/.test(link.href) ? '_blank' : '_self'}
+						href={safeHref(link.href)}
+						target={linkTarget(link.href)}
 						data-sveltekit-preload-data="off">{link.label}</a
 					>
 				{/each}
+				{#if data.mergeMobileMenus && data.links.navbar.length}
+					<br />
+					{#each data.links.navbar as link}
+						<a
+							class="py-4 font-light"
+							href={safeHref(link.href)}
+							target={linkTarget(link.href)}
+							data-sveltekit-preload-data="off">{link.label}</a
+						>
+					{/each}
+				{/if}
 			</nav>
 		{/if}
-		<header class="navbar h-[66px] items-center flex print:hidden">
-			<div class="mx-auto max-w-7xl flex items-center gap-6 px-6 grow">
+		<header class="navbar h-[66px] items-center flex print:hidden" class:hidden={hideHeaderFooter}>
+			<div
+				class="{data.displayFullWidthNavbar
+					? 'px-10 w-full'
+					: 'mx-auto max-w-7xl px-6'} flex items-center gap-6 grow"
+			>
 				<nav class="flex gap-6 font-light items-center">
 					<button
 						class="inline-flex flex-col justify-center {data.notResponsive ||
-						!data.links.navbar.length
+						!data.links.navbar.length ||
+						data.mergeMobileMenus
 							? 'hidden'
 							: 'lg:hidden'} cursor-pointer text-2xl transition"
 						class:rotate-90={navMenuOpen}
@@ -212,11 +242,9 @@
 
 					{#each data.links.navbar as link}
 						<a
-							href={link.href.includes('/') || /^[a-zA-Z]+:/.test(link.href)
-								? link.href
-								: `/${link.href}`}
+							href={safeHref(link.href)}
 							class={data.notResponsive ? '' : 'hidden lg:inline'}
-							target={/^[a-zA-Z]+:/.test(link.href) ? '_blank' : '_self'}
+							target={linkTarget(link.href)}
 							data-sveltekit-preload-data="off">{link.label}</a
 						>
 					{/each}
@@ -325,16 +353,7 @@
 											<div class="flex flex-col">
 												<a href="/product/{item.product._id}">
 													<h3 class="text-base font-medium">
-														{item.chosenVariations
-															? item.product.name +
-															  ' - ' +
-															  Object.entries(item.chosenVariations)
-																	.map(
-																		([key, value]) =>
-																			item.product.variationLabels?.values[key][value]
-																	)
-																	.join(' - ')
-															: item.product.name}
+														{productLabelWithVariations(item.product, item.chosenVariations)}
 													</h3>
 												</a>
 												{#if !oneMaxPerLine(item.product)}
@@ -488,7 +507,7 @@
 				</div>
 			</div>
 		</header>
-		{#if navMenuOpen}
+		{#if navMenuOpen && !data.mergeMobileMenus}
 			<nav
 				transition:slide
 				class="navbar print:hidden header-tab font-light flex flex-col lg:hidden border-x-0 border-b-0 border-opacity-25 border-t-1 border-white px-4 pb-3"
@@ -497,9 +516,7 @@
 					<a
 						class="py-2 hover:underline"
 						data-sveltekit-preload-data="off"
-						href={link.href.includes('/') || /^[a-zA-Z]+:/.test(link.href)
-							? link.href
-							: `/${link.href}`}>{link.label}</a
+						href={safeHref(link.href)}>{link.label}</a
 					>
 				{/each}
 			</nav>
@@ -515,8 +532,14 @@
 			</div>
 		{:else}
 			<div class="grow body-mainPlan">
-				{#if data.ageRestriction.enabled && !data.sessionAcceptAgeLimitation && !$page.url.pathname.startsWith('/admin')}
-					<form class="mx-auto max-w-7xl" method="POST" action="{data.websiteLink}?/navigate">
+				{#if data.ageRestriction.enabled && !data.sessionAcceptAgeLimitation && !$page.url.pathname.startsWith('/admin') && !$page.url.pathname.startsWith('/pos')}
+					<form class="mx-auto max-w-7xl" method="POST" action="/?/navigate">
+						<input
+							type="hidden"
+							name="redirectTo"
+							value={$page.url.searchParams.get('redirectTo') ??
+								$page.url.pathname + $page.url.search}
+						/>
 						{#if data.cmsAgewall && data.cmsAgewallData}
 							<CmsDesign
 								{...data.cmsAgewallData}
@@ -525,7 +548,9 @@
 								websiteLink={data.websiteLink}
 								brandName={data.brandName}
 								sessionEmail={data.email}
-								class={data.hideCmsZonesOnMobile ? 'hidden lg:contents' : ''}
+								class={data.hideCmsZonesOnMobile
+									? 'prose max-w-full hidden lg:contents'
+									: 'prose max-w-full'}
 							/>
 						{/if}
 						<label class="label-checkbox my-4">
@@ -545,9 +570,11 @@
 			</div>
 		{/if}
 
-		<footer class="footer h-auto items-center flex print:hidden">
+		<footer class="footer h-auto items-center flex print:hidden" class:hidden={hideHeaderFooter}>
 			<div
-				class="mx-auto max-w-7xl px-6 py-6 items-start justify-between gap-y-8 w-full grid grid-cols-1 lg:flex lg:flex-wrap gap-4"
+				class="{data.displayFullWidthFooter
+					? 'px-10 w-full'
+					: 'mx-auto max-w-7xl px-6'} py-6 items-start justify-between gap-y-8 w-full grid grid-cols-1 lg:flex lg:flex-wrap gap-4"
 			>
 				{#if data.displayCompanyInfo && data.sellerIdentity}
 					<div>
@@ -607,20 +634,27 @@
 						{#each data.links.footer as link}
 							<a
 								class={link.label === '-' ? 'hidden lg:contents' : ''}
-								href={link.href.includes('/') || /^[a-zA-Z]+:/.test(link.href)
-									? link.href
-									: `/${link.href}`}
-								target={/^[a-zA-Z]+:/.test(link.href) ? '_blank' : '_self'}
+								href={safeHref(link.href)}
+								target={linkTarget(link.href)}
 								data-sveltekit-preload-data="off">{link.label}</a
 							>
 						{/each}
 					</div>
-					<div class="flex flex-row gap-1">
+					<div class="flex flex-row gap-1 items-center">
 						{#each data.links.socialNetworkIcons as icon}
-							<a href={icon.href} target="_blank"
+							<a href={safeHref(icon.href)} target="_blank"
 								><img src="data:image/svg+xml;utf8, {icon.svg}" alt={icon.name} /></a
 							>
 						{/each}
+						{#if data.analyticsSnippetConfigured}
+							<button
+								type="button"
+								class="text-2xl leading-none"
+								on:click={() => cookieConsentVisible.set(true)}
+								aria-label={t('cookieConsent.reopenAria')}
+								title={t('cookieConsent.reopenAria')}>🍪</button
+							>
+						{/if}
 					</div>
 				</div>
 

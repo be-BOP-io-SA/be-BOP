@@ -1,23 +1,33 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { useI18n } from '$lib/i18n';
 	import { MAX_NAME_LIMIT } from '$lib/types/Product';
-	import { upperFirst } from '$lib/utils/upperFirst.js';
 	import { addDays } from 'date-fns';
 	import { MultiSelect } from 'svelte-multiselect';
+	import ProductCombinationRow from '$lib/components/ProductCombinationRow.svelte';
 
 	export let data;
-	let beginsAt = new Date().toJSON().slice(0, 10);
-	let endsAt = addDays(new Date(), 1).toJSON().slice(0, 10);
+	const { t, countryName } = useI18n();
+	$: sortedCountries = [...data.countries].sort((a, b) =>
+		countryName(a).localeCompare(countryName(b))
+	);
+	let beginsAt = new Date().toJSON().slice(0, 16);
+	let endsAt = addDays(new Date(), 1).toJSON().slice(0, 16);
 	let endsAtElement: HTMLInputElement;
 	let availableProductList = data.products;
 	let subscriptions = data.subscriptions;
+	// Required combinations gate the discount, they are not what gets discounted — so a
+	// subscription belongs here even though it can never be the discounted product itself.
+	// That is what lets a customer subscribe and buy in the same order (#2718).
+	$: combinationProductList = [...availableProductList, ...subscriptions];
 	let wholeCatalog = false;
 	let mode = 'percentage';
 	let productFreeLine = 2;
 	let productFree: string[] = [];
+	let combinations: Array<{ products: Array<{ productId: string; quantity: number }> }> = [];
 	function checkForm(event: SubmitEvent) {
 		if (endsAt && endsAt < beginsAt) {
-			endsAtElement.setCustomValidity('End date must be after beginning date');
+			endsAtElement.setCustomValidity(t('admin.discount.endDateMustBeAfterBeginningDate'));
 			endsAtElement.reportValidity();
 			event.preventDefault();
 			return;
@@ -27,76 +37,216 @@
 	}
 </script>
 
-<h1 class="text-3xl">Add a discount</h1>
+<h1 class="text-3xl">{t('admin.discount.addADiscount')}</h1>
 
 <form method="post" class="flex flex-col gap-4" on:submit={checkForm} use:enhance>
 	<label class="form-label">
-		Discount name
+		{t('admin.discount.discountName')}
 		<input
 			class="form-input"
 			type="text"
 			maxlength={MAX_NAME_LIMIT}
 			name="name"
-			placeholder="discount name"
+			placeholder={t('admin.discount.discountNamePlaceholder')}
 			required
 		/>
 	</label>
 	<label class="form-label">
-		Mode
+		{t('admin.discount.mode')}
 		<select name="mode" class="form-input" bind:value={mode}>
 			{#each ['percentage', 'freeProducts'] as modeDiscount}
-				<option value={modeDiscount}>{upperFirst(modeDiscount)}</option>
+				<option value={modeDiscount}
+					>{modeDiscount === 'percentage'
+						? t('admin.discount.modePercentage')
+						: t('admin.discount.modeFreeProducts')}</option
+				>
 			{/each}
 		</select>
 	</label>
 	{#if mode === 'percentage'}
 		<label class="form-label">
-			Discount percentage
+			{t('admin.discount.discountPercentage')}
 			<input
 				class="form-input"
 				type="number"
 				min="1"
 				max="100"
 				name="percentage"
-				placeholder="discount percentage"
+				placeholder={t('admin.discount.discountPercentagePlaceholder')}
 				required
 			/>
 		</label>
 	{/if}
 
+	{#if mode === 'percentage'}
+		<label class="checkbox-label">
+			<input type="checkbox" name="showBadge" class="form-checkbox" checked />
+			{t('admin.discount.showBadge')}
+		</label>
+		<label class="checkbox-label">
+			<input type="checkbox" name="showExpirationBanner" class="form-checkbox" />
+			{t('admin.discount.showExpirationBanner')}
+		</label>
+	{/if}
+
 	<div class="flex flex-wrap gap-4">
 		<label class="form-label">
-			Beginning date
+			{t('admin.discount.beginningDate')}
 
-			<input class="form-input" type="date" name="beginsAt" required bind:value={beginsAt} />
+			<input
+				class="form-input"
+				type="datetime-local"
+				name="beginsAt"
+				required
+				bind:value={beginsAt}
+			/>
 		</label>
 	</div>
 	<div class="flex flex-wrap gap-4">
 		<label class="form-label">
-			Ending date
+			{t('admin.discount.endingDate')}
 
 			<input
 				class="form-input"
-				type="date"
+				type="datetime-local"
 				name="endsAt"
-				min={addDays(new Date(), 1).toJSON().slice(0, 10)}
 				bind:value={endsAt}
 				bind:this={endsAtElement}
 				on:input={() => endsAtElement?.setCustomValidity('')}
 			/>
 		</label>
 	</div>
-	<!-- svelte-ignore a11y-label-has-associated-control -->
-	<label class="form-label"
-		>Required Subscription
 
-		<MultiSelect
-			--sms-options-bg="var(--body-mainPlan-backgroundColor)"
-			name="subscriptionIds"
-			options={subscriptions.map((p) => ({ label: p.name, value: p._id }))}
-			required
-		/>
-	</label>
+	{#if mode === 'percentage'}
+		<fieldset class="form-label">
+			<legend>{t('admin.discount.channelApplication')}</legend>
+			{#each [{ value: 'web', label: t('admin.discount.channelWeb') }, { value: 'web-pos', label: t('admin.discount.channelWebPos') }, { value: 'pos-touch', label: t('admin.discount.channelPosTouch') }, { value: 'nostr-bot', label: 'Nostr-bot' }, { value: 'api', label: t('admin.discount.channelApi') }] as channel}
+				<label class="checkbox-label">
+					<input type="checkbox" name="channels" value={channel.value} class="form-checkbox" />
+					{channel.label}
+				</label>
+			{/each}
+		</fieldset>
+	{/if}
+
+	{#if subscriptions.length}
+		<label class="form-label"
+			>{t('admin.discount.requiredSubscription')}
+			<MultiSelect
+				--sms-options-bg="var(--body-mainPlan-backgroundColor)"
+				name="subscriptionIds"
+				options={subscriptions.map((p) => ({ label: p.name, value: p._id }))}
+			/>
+		</label>
+	{/if}
+
+	{#if mode === 'percentage'}
+		<label class="form-label flex flex-row items-center gap-2">
+			<input class="form-checkbox" type="checkbox" name="acceptSubscriptionInCart" />
+			{t('admin.discount.acceptSubscriptionInCart')}
+		</label>
+		<p class="text-sm text-gray-600 -mt-2">
+			{t('admin.discount.acceptSubscriptionInCartHint')}
+		</p>
+
+		<label class="form-label">
+			{t('admin.discount.requiredCode')}
+			<input
+				class="form-input"
+				type="text"
+				name="promoCode"
+				maxlength="50"
+				placeholder={t('admin.discount.promoCodePlaceholder')}
+			/>
+			<span class="text-sm text-gray-500">{t('admin.discount.promoCodeTip')}</span>
+		</label>
+
+		<label class="form-label">
+			{t('admin.discount.requiredDeliveryCountry')}
+			<select name="deliveryCountry" class="form-input">
+				<option value="none">{t('admin.discount.none')}</option>
+				{#each sortedCountries as country}
+					<option value={country}>{countryName(country)}</option>
+				{/each}
+			</select>
+		</label>
+
+		<label class="form-label">
+			{t('admin.discount.requiredBillingCountry')}
+			<select name="billingCountry" class="form-input">
+				<option value="none">{t('admin.discount.none')}</option>
+				{#each sortedCountries as country}
+					<option value={country}>{countryName(country)}</option>
+				{/each}
+			</select>
+		</label>
+
+		<fieldset class="form-label">
+			<legend>{t('admin.discount.paymentMethod')}</legend>
+			{#each data.paymentMethods as pm}
+				<label class="checkbox-label">
+					<input type="checkbox" name="paymentMethods" value={pm} class="form-checkbox" />
+					{t(`checkout.paymentMethod.${pm}`)}{pm === 'point-of-sale'
+						? ` ${t('admin.discount.posRoleOnly')}`
+						: ''}
+				</label>
+			{/each}
+		</fieldset>
+
+		<label class="form-label">
+			{t('admin.discount.requiredContactAddress')}
+			<textarea
+				class="form-input"
+				name="contactAddresses"
+				rows="4"
+				placeholder={t('admin.discount.contactAddressesPlaceholder')}
+			></textarea>
+			<span class="text-sm text-gray-500">{t('admin.discount.contactAddressesTip')}</span>
+		</label>
+
+		<fieldset class="form-label">
+			<legend>{t('admin.discount.requiredProductCombination')}</legend>
+			{#each combinations as combo, comboIdx}
+				<div class="border rounded p-2 mb-2">
+					<h4 class="font-semibold">
+						{t('admin.discount.combinationProduct', { number: comboIdx + 1 })}
+					</h4>
+					{#each combo.products as product, prodIdx}
+						<ProductCombinationRow
+							{product}
+							{comboIdx}
+							{prodIdx}
+							availableProductList={combinationProductList}
+							on:change={() => (combinations = combinations)}
+							on:remove={() => {
+								combo.products = combo.products.filter((_, idx) => idx !== prodIdx);
+								combinations = combinations;
+							}}
+						/>
+					{/each}
+					<button
+						type="button"
+						class="text-sm underline"
+						on:click={() => {
+							combo.products = [...combo.products, { productId: '', quantity: 1 }];
+							combinations = combinations;
+						}}
+					>
+						+ {t('admin.discount.addProductToCombination')}
+					</button>
+				</div>
+			{/each}
+			<button
+				type="button"
+				class="btn body-mainCTA self-start"
+				on:click={() => {
+					combinations = [...combinations, { products: [{ productId: '', quantity: 1 }] }];
+				}}
+			>
+				{t('admin.discount.addCombination')}
+			</button>
+		</fieldset>
+	{/if}
 	{#if mode === 'percentage'}
 		<label class="checkbox-label">
 			<input
@@ -105,18 +255,27 @@
 				class="form-checkbox"
 				bind:checked={wholeCatalog}
 			/>
-			The discount applies to the whole catalog (except free, subscription & PWYW products)
+			{t('admin.discount.appliesToWholeCatalog')}
 		</label>
 		{#if !wholeCatalog}
-			<!-- svelte-ignore a11y-label-has-associated-control -->
 			<label class="form-label"
-				>Products
+				>{t('admin.discount.products')}
 				<MultiSelect
 					--sms-options-bg="var(--body-mainPlan-backgroundColor)"
 					name="productIds"
 					options={availableProductList.map((p) => ({ label: p.name, value: p._id }))}
 				/>
 			</label>
+			{#if data.tags.length}
+				<label class="form-label"
+					>{t('admin.discount.requiredTag')}
+					<MultiSelect
+						--sms-options-bg="var(--body-mainPlan-backgroundColor)"
+						name="requiredTagIds"
+						options={data.tags.map((t) => ({ label: t.name, value: t._id }))}
+					/>
+				</label>
+			{/if}
 		{/if}
 	{/if}
 
@@ -124,8 +283,8 @@
 		<table class="justify-between gap-4">
 			<thead>
 				<tr>
-					<td>Product slug</td>
-					<td>Free copies quantity</td>
+					<td>{t('admin.discount.productSlug')}</td>
+					<td>{t('admin.discount.freeCopiesQuantity')}</td>
 					<td></td>
 				</tr>
 			</thead>
@@ -169,9 +328,13 @@
 			class="btn body-mainCTA self-start"
 			on:click={() => (productFreeLine += 1)}
 			type="button"
-			>Add product
+			>{t('admin.discount.addProduct')}
 		</button>
 	{/if}
 
-	<input type="submit" class="btn btn-blue self-start text-white" value="Submit" />
+	<input
+		type="submit"
+		class="btn btn-blue self-start text-white"
+		value={t('admin.discount.submit')}
+	/>
 </form>

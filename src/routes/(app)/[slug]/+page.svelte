@@ -10,6 +10,7 @@
 	sliders={data.cmsData.sliders}
 	tags={data.cmsData.tags}
 	products={data.cmsData.products}
+	externalProducts={data.cmsData.externalProducts}
 	pictures={data.cmsData.pictures}
 	digitalFiles={data.cmsData.digitalFiles}
 	hasPosOptions={data.hasPosOptions}
@@ -22,5 +23,6 @@
 	countdowns={data.cmsData.countdowns}
 	galleries={data.cmsData.galleries}
 	leaderboards={data.cmsData.leaderboards}
+	searchlists={data.cmsData.searchlists}
 	schedules={data.cmsData.schedules}
 />

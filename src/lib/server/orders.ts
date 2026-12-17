@@ -4,113 +4,104 @@ import {
 	type Order,
 	type OrderPayment,
 	type Price,
-	type OrderPaymentStatus
+	type OrderPaymentStatus,
+	type CollectedCheckoutField
 } from '$lib/types/Order';
 import { ClientSession, ObjectId, type WithId } from 'mongodb';
 import { collections, withTransaction } from './database';
+import { firePaidOrderWebhooks, stripPaidOrderWebhook } from './order-paid-webhook';
 import {
-	Duration,
+	type Duration,
 	add,
-	addHours,
+	addDays,
 	addMinutes,
 	differenceInMinutes,
-	differenceInSeconds,
-	endOfDay,
+	eachDayOfInterval,
 	isSameDay,
 	max,
 	startOfDay,
 	subSeconds
 } from 'date-fns';
 import { runtimeConfig } from './runtime-config';
-import { freeProductsForUser, generateSubscriptionNumber } from './subscriptions';
+import { eraseOrderPersonalDataFromApiV1Logs } from './api/v1/log';
+import type { SubscriptionDuration } from '$lib/types/SubscriptionDuration';
+import {
+	buildPricingScheduleSnapshot,
+	currentFundingReminderSeconds,
+	freeProductsForUser,
+	generateSubscriptionNumber,
+	resolveSubscriptionDuration
+} from './subscriptions';
 import {
 	checkProductVariationsIntegrity,
 	productPriceWithVariations,
 	type Product
 } from '$lib/types/Product';
-import { error } from '@sveltejs/kit';
+import { error, redirect } from '@sveltejs/kit';
 import { toSatoshis } from '$lib/utils/toSatoshis';
-import { currentWallet, getNewAddress, orderAddressLabel } from './bitcoind';
-import { isLndConfigured, lndCreateInvoice } from './lnd';
-import { ORIGIN } from '$env/static/private';
-import { emailsEnabled, queueEmail } from './email';
+import { ORIGIN } from '$lib/server/env-config';
+import { PUBLIC_VERSION } from '$env/static/public';
+import { isEmailConfigured, queueEmail } from './email';
+import { availableContactModes } from './contact-modes';
 import { sum } from '$lib/utils/sum';
 import { type Cart } from '$lib/types/Cart';
-import { CartPriceInfo, computeDeliveryFees, computePriceInfo } from '$lib/cart';
-import { CURRENCY_UNIT, FRACTION_DIGITS_PER_CURRENCY, type Currency } from '$lib/types/Currency';
+import { computeDeliveryFees, computePriceInfo } from '$lib/cart';
+import { CURRENCY_UNIT, type Currency } from '$lib/types/Currency';
 import { sumCurrency } from '$lib/utils/sumCurrency';
+// Every payment now resolves through the registry, so loading it is this module's business
+// rather than something the request hooks happen to have done first.
+import './sdk/pp-registry';
+import {
+	bookAmount,
+	bookSet,
+	commonBookCurrencies,
+	orderBookCurrencies,
+	paymentPriceSnapshot,
+	type BookAxis
+} from './orderBookkeeping';
 import { refreshAvailableStockInDb } from './product';
 import { checkCartItems } from './cart';
+import { handleOrderTabAfterPayment } from './orderTab';
 import { userQuery } from './user';
-import { SMTP_USER } from '$env/static/private';
+import { SMTP_USER } from '$lib/server/env-config';
 import { toCurrency } from '$lib/utils/toCurrency';
-import { CUSTOMER_ROLE_ID } from '$lib/types/User';
+import { escapeHtml } from '$lib/utils/escapeHtml';
+import { convertAmountToCurrencyForStorage } from '$lib/utils/toStorageCurrency';
+import { CUSTOMER_ROLE_ID, POS_ROLE_ID } from '$lib/types/User';
 import type { UserIdentifier } from '$lib/types/UserIdentifier';
 import type { PaymentMethod, PaymentProcessor } from './payment-methods';
+import { restrictToProducts } from './payment-methods';
 import type { CountryAlpha2 } from '$lib/types/Country';
 import type { LanguageKey } from '$lib/translations';
 import { filterNullish } from '$lib/utils/fillterNullish';
-import { toUrlEncoded } from '$lib/utils/toUrlEncoded';
-import { isPhoenixdConfigured, phoenixdCreateInvoice } from './phoenixd';
-import { isSumupEnabled } from './sumup';
-import { isStripeEnabled } from './stripe';
-import { isPaypalEnabled, paypalAccessToken, paypalApiOrigin } from './paypal';
-import {
-	bip84Address,
-	generateDerivationIndex,
-	isBitcoinNodelessConfigured
-} from './bitcoin-nodeless';
 import type { Discount } from '$lib/types/Discount';
+import {
+	collectUserAddresses,
+	getActivePercentageDiscounts,
+	isAuthenticated,
+	selectBestDiscount
+} from './discount';
 import { groupByNonPartial } from '$lib/utils/group-by';
 import {
 	dayList,
-	ScheduleEvent,
+	closingMinute,
+	minutesToTime,
 	productToScheduleId,
-	Schedule,
 	scheduleToProductId,
 	timeToMinutes,
-	minutesToTime
+	type BookingSummary,
+	type Schedule,
+	type ScheduleEvent,
+	type ScheduleEventBooked
 } from '$lib/types/Schedule';
 import { isEmptyObject } from '$lib/utils/is-empty-object';
 import { binaryFindAround } from '$lib/utils/binary-find';
 import { toZonedTime } from 'date-fns-tz';
-import { isSwissBitcoinPayConfigured, sbpCreateCheckout } from './swiss-bitcoin-pay';
-import { PaidSubscription } from '$lib/types/PaidSubscription';
-import type { FetchOrderResult } from '../../routes/(app)/order/[id]/fetchOrderForUser';
-import { btcpayCreateLnInvoice, isBtcpayServerConfigured } from './btcpay-server';
-
-/**
- * FIXME: The computation bellow uses runtime configuration features. This is
- * problematic because whe should be able to compute the same price info...
- */
-export async function priceInfoForOrderProbablyIncorrectBuyOkayForDisplay(
-	order: FetchOrderResult
-): Promise<CartPriceInfo> {
-	// The free products for this order are computed from the information stored in the order
-	const freeProductUnits = order.items.reduce((acc: Record<string, number>, item) => {
-		if (item.freeQuantity && item.product._id) {
-			acc[item.product._id] = item.freeQuantity + (acc[item.product._id] ?? 0);
-		}
-		return acc;
-	}, {});
-	// FIXME: This is fundamentally incorrect, since the current VAT profiles do
-	// not necessarily correspond to those used when the order was created.
-	const vatProfiles = await collections.vatProfiles.find({}).toArray();
-	return computePriceInfo(order.items, {
-		bebopCountry: runtimeConfig.vatCountry,
-		deliveryFees: order.currencySnapshot.main.shippingPrice ?? {
-			amount: 0,
-			currency: order.currencySnapshot.main.totalPrice.currency
-		},
-		discount: null,
-		freeProductUnits,
-		userCountry: undefined,
-		vatExempted: false,
-		vatNullOutsideSellerCountry: runtimeConfig.vatNullOutsideSellerCountry,
-		vatProfiles,
-		vatSingleCountry: runtimeConfig.vatSingleCountry
-	});
-}
+import type { PaidSubscription } from '$lib/types/PaidSubscription';
+import { getProcessor, resolveProcessor, type PaymentProcessorDefinition } from './sdk/pp';
+import { pojo } from './pojo';
+import { logAccountingEvent } from './accounting-log';
+import { orderCurrencyAmounts, orderVatAccountingSnapshot } from './orderVatSnapshot';
 
 export async function conflictingTapToPayOrder(orderId: string): Promise<string | null> {
 	const other = await collections.orders.findOne({
@@ -129,11 +120,11 @@ export async function conflictingTapToPayOrder(orderId: string): Promise<string 
 	return null;
 }
 
-async function generateOrderNumber(): Promise<number> {
+async function generateOrderNumber(session?: ClientSession): Promise<number> {
 	const res = await collections.runtimeConfig.findOneAndUpdate(
 		{ _id: 'orderNumber' },
 		{ $inc: { data: 1 as never } },
-		{ upsert: true, returnDocument: 'after' }
+		{ upsert: true, returnDocument: 'after', session }
 	);
 
 	if (!res.value) {
@@ -174,6 +165,8 @@ export async function onOrderPayment(
 		fees?: Price;
 		tapToPay?: { expiresAt: Date };
 		providedSession?: ClientSession;
+		cashbackAmount?: Price;
+		firstPaidTransition?: boolean;
 	}
 ): Promise<Order> {
 	const invoiceNumber = ((await lastInvoiceNumber()) ?? 0) + 1;
@@ -183,9 +176,57 @@ export async function onOrderPayment(
 	}
 
 	const paidAt = new Date();
+	// Free payments arrive here with `paidAt` already stamped by addOrderPayment (onOrderPayment
+	// is called twice: addOrderPayment + createOrder). `payment.paidAt` is unset only on the very
+	// first call for a given payment, so this is the reliable "first pending→paid transition"
+	// signal — it dedups the `paymentDone` audit log AND the outbound paid-order webhook below, so
+	// a retry (re-processing the same paid payment) doesn't double-record the event or double-fire
+	// the webhook. (`order.status` can't be used: onOrderPayment rebinds its local `order` from the
+	// DB result and never mutates the caller's copy, so it never observes the flip.)
+	// TODO: remove the double-call itself; this guard papers over it.
+	const alreadyPaid = !!payment.paidAt;
 
 	payment.status = 'paid'; // for isOrderFullyPaid
 	payment.paidAt = paidAt;
+
+	const bookCurrencies = commonBookCurrencies(order, payment);
+
+	const previouslyPaidIn = (currency: Currency, axis: BookAxis): Price => ({
+		currency,
+		amount: sumCurrency(
+			currency,
+			order.payments
+				.filter((p) => p.status === 'paid' && p.paidAt && p.paidAt < paidAt)
+				.map((p) => p.currencySnapshot[axis]?.price)
+				.filter((p) => p !== undefined)
+		)
+	});
+
+	const remainingToPayIn = (currency: Currency, axis: BookAxis): Price => {
+		const orderTotal = order.currencySnapshot[axis]?.totalPrice;
+
+		return {
+			currency,
+			amount: sumCurrency(currency, [
+				...(orderTotal ? [orderTotal] : []),
+				...order.payments
+					.filter((p) => p.status === 'paid' && p.paidAt && p.paidAt <= paidAt)
+					.map((p) => p.currencySnapshot[axis]?.price)
+					.filter((p) => p !== undefined)
+					.map((p) => ({ currency: p.currency, amount: -p.amount }))
+			])
+		};
+	};
+
+	// The order's frozen currency, never the live config: a shop changing currency
+	// mid-order must not split `price` and `totalReceived` across two of them.
+	const totalReceivedIn = (currency: Currency, axis: BookAxis): Price => ({
+		currency,
+		amount:
+			toCurrency(currency, received.amount, received.currency) +
+			(order.currencySnapshot[axis]?.totalReceived?.amount ?? 0)
+	});
+
 	const fn = async (session: ClientSession) => {
 		const ret = await collections.orders.findOneAndUpdate(
 			{ _id: order._id, 'payments._id': payment._id },
@@ -205,6 +246,9 @@ export async function onOrderPayment(
 					...(params?.detail && {
 						'payments.$.detail': params.detail
 					}),
+					...(params?.cashbackAmount && {
+						'payments.$.cashbackAmount': params.cashbackAmount
+					}),
 					'payments.$.paidAt': paidAt,
 					...(isOrderFullyPaid(order) && {
 						status: 'paid'
@@ -212,198 +256,23 @@ export async function onOrderPayment(
 					'payments.$.received': received,
 					...(params?.fees && {
 						'payments.$.fees': params.fees,
-						'payments.$.currencySnapshot.main.fees': {
-							currency: payment.currencySnapshot.main.price.currency,
-							amount: toCurrency(
-								payment.currencySnapshot.main.price.currency,
-								params.fees.amount,
-								params.fees.currency
-							)
-						},
-						...(payment.currencySnapshot.secondary && {
-							'payments.$.currencySnapshot.secondary.fees': {
-								currency: payment.currencySnapshot.secondary.price.currency,
-								amount: toCurrency(
-									payment.currencySnapshot.secondary.price.currency,
-									params.fees.amount,
-									params.fees.currency
-								)
-							}
-						}),
-						'payments.$.currencySnapshot.priceReference.fees': {
-							currency: payment.currencySnapshot.priceReference.price.currency,
-							amount: toCurrency(
-								payment.currencySnapshot.priceReference.price.currency,
-								params.fees.amount,
-								params.fees.currency
-							)
-						},
-						...(payment.currencySnapshot.accounting && {
-							'payments.$.currencySnapshot.accounting.fees': {
-								currency: payment.currencySnapshot.accounting.price.currency,
-								amount: toCurrency(
-									payment.currencySnapshot.accounting.price.currency,
-									params.fees.amount,
-									params.fees.currency
-								)
-							}
-						})
+						...bookSet(bookCurrencies, 'payments.$.currencySnapshot', 'fees', params.fees)
 					}),
-					'payments.$.currencySnapshot.main.previouslyPaid': {
-						currency: payment.currencySnapshot.main.price.currency,
-						amount: sumCurrency(
-							payment.currencySnapshot.main.price.currency,
-							order.payments
-								.filter((p) => p.status === 'paid' && p.paidAt && p.paidAt < paidAt)
-								.map((p) => p.currencySnapshot.main.price)
-						)
-					},
-					'payments.$.currencySnapshot.main.remainingToPay': {
-						currency: payment.currencySnapshot.main.price.currency,
-						amount: sumCurrency(payment.currencySnapshot.main.price.currency, [
-							order.currencySnapshot.main.totalPrice,
-							...order.payments
-								.filter((p) => p.status === 'paid' && p.paidAt && p.paidAt <= paidAt)
-								.map((p) => p.currencySnapshot.main.price)
-								.map((p) => ({ currency: p.currency, amount: -p.amount }))
-						])
-					},
-					'payments.$.currencySnapshot.main.received': {
-						currency: payment.currencySnapshot.main.price.currency,
-						amount: toCurrency(
-							payment.currencySnapshot.main.price.currency,
-							received.amount,
-							received.currency
-						)
-					},
-					'payments.$.currencySnapshot.priceReference.previouslyPaid': {
-						currency: payment.currencySnapshot.priceReference.price.currency,
-						amount: sumCurrency(
-							payment.currencySnapshot.priceReference.price.currency,
-							order.payments
-								.filter((p) => p.status === 'paid' && p.paidAt && p.paidAt < paidAt)
-								.map((p) => p.currencySnapshot.priceReference.price)
-						)
-					},
-					'payments.$.currencySnapshot.priceReference.remainingToPay': {
-						currency: payment.currencySnapshot.priceReference.price.currency,
-						amount: sumCurrency(payment.currencySnapshot.priceReference.price.currency, [
-							order.currencySnapshot.priceReference.totalPrice,
-							...order.payments
-								.filter((p) => p.status === 'paid' && p.paidAt && p.paidAt <= paidAt)
-								.map((p) => p.currencySnapshot.priceReference.price)
-								.map((p) => ({ currency: p.currency, amount: -p.amount }))
-						])
-					},
-					'payments.$.currencySnapshot.priceReference.received': {
-						currency: payment.currencySnapshot.priceReference.price.currency,
-						amount: toCurrency(
-							payment.currencySnapshot.priceReference.price.currency,
-							received.amount,
-							received.currency
-						)
-					},
-					...(payment.currencySnapshot.secondary &&
-						order.currencySnapshot.secondary && {
-							'payments.$.currencySnapshot.secondary.previouslyPaid': {
-								currency: payment.currencySnapshot.secondary.price.currency,
-								amount: sumCurrency(
-									payment.currencySnapshot.secondary.price.currency,
-									order.payments
-										.filter((p) => p.status === 'paid' && p.paidAt && p.paidAt < paidAt)
-										.map((p) => p.currencySnapshot.secondary?.price)
-										.filter((p) => p !== undefined)
-								)
-							},
-							'payments.$.currencySnapshot.secondary.remainingToPay': {
-								currency: payment.currencySnapshot.secondary.price.currency,
-								amount: sumCurrency(payment.currencySnapshot.secondary.price.currency, [
-									order.currencySnapshot.secondary.totalPrice,
-									...order.payments
-										.filter((p) => p.status === 'paid' && p.paidAt && p.paidAt <= paidAt)
-										.map((p) => p.currencySnapshot.secondary?.price)
-										.filter((p) => p !== undefined)
-										.map((p) => ({ currency: p.currency, amount: -p.amount }))
-								])
-							},
-							'payments.$.currencySnapshot.secondary.received': {
-								currency: payment.currencySnapshot.secondary.price.currency,
-								amount: toCurrency(
-									payment.currencySnapshot.secondary.price.currency,
-									received.amount,
-									received.currency
-								)
-							}
-						}),
-					...(payment.currencySnapshot.accounting &&
-						order.currencySnapshot.accounting && {
-							'payments.$.currencySnapshot.accounting.previouslyPaid': {
-								currency: payment.currencySnapshot.accounting.price.currency,
-								amount: sumCurrency(
-									payment.currencySnapshot.accounting.price.currency,
-									order.payments
-										.filter((p) => p.status === 'paid' && p.paidAt && p.paidAt < paidAt)
-										.map((p) => p.currencySnapshot.accounting?.price)
-										.filter((p) => p !== undefined)
-								)
-							},
-							'payments.$.currencySnapshot.accounting.remainingToPay': {
-								currency: payment.currencySnapshot.accounting.price.currency,
-								amount: sumCurrency(payment.currencySnapshot.accounting.price.currency, [
-									order.currencySnapshot.accounting.totalPrice,
-									...order.payments
-										.filter((p) => p.status === 'paid' && p.paidAt && p.paidAt <= paidAt)
-										.map((p) => p.currencySnapshot.accounting?.price)
-										.filter((p) => p !== undefined)
-										.map((p) => ({ currency: p.currency, amount: -p.amount }))
-								])
-							},
-							'payments.$.currencySnapshot.accounting.received': {
-								currency: payment.currencySnapshot.accounting.price.currency,
-								amount: toCurrency(
-									payment.currencySnapshot.accounting.price.currency,
-									received.amount,
-									received.currency
-								)
-							}
-						}),
+					...bookSet(
+						bookCurrencies,
+						'payments.$.currencySnapshot',
+						'previouslyPaid',
+						previouslyPaidIn
+					),
+					...bookSet(
+						bookCurrencies,
+						'payments.$.currencySnapshot',
+						'remainingToPay',
+						remainingToPayIn
+					),
+					...bookSet(bookCurrencies, 'payments.$.currencySnapshot', 'received', received),
 					'payments.$.transactions': payment.transactions,
-					'currencySnapshot.main.totalReceived': {
-						amount:
-							toCurrency(
-								order.currencySnapshot.main.totalReceived?.currency ?? runtimeConfig.mainCurrency,
-								received.amount,
-								received.currency
-							) + (order.currencySnapshot.main.totalReceived?.amount ?? 0),
-						currency:
-							order.currencySnapshot.main.totalReceived?.currency ?? runtimeConfig.mainCurrency
-					},
-					...(runtimeConfig.secondaryCurrency && {
-						'currencySnapshot.secondary.totalReceived': {
-							amount:
-								toCurrency(
-									order.currencySnapshot.secondary?.totalReceived?.currency ??
-										runtimeConfig.secondaryCurrency,
-									received.amount,
-									received.currency
-								) + (order.currencySnapshot.secondary?.totalReceived?.amount ?? 0),
-							currency:
-								order.currencySnapshot.secondary?.totalReceived?.currency ??
-								runtimeConfig.secondaryCurrency
-						}
-					}),
-					'currencySnapshot.priceReference.totalReceived': {
-						amount:
-							toCurrency(
-								order.currencySnapshot.priceReference.totalReceived?.currency ??
-									runtimeConfig.priceReferenceCurrency,
-								received.amount,
-								received.currency
-							) + (order.currencySnapshot.priceReference.totalReceived?.amount ?? 0),
-						currency:
-							order.currencySnapshot.priceReference.totalReceived?.currency ??
-							runtimeConfig.priceReferenceCurrency
-					},
+					...bookSet(bookCurrencies, 'currencySnapshot', 'totalReceived', totalReceivedIn),
 					updatedAt: new Date()
 				}
 			},
@@ -416,19 +285,103 @@ export async function onOrderPayment(
 
 		order = ret.value;
 		if (order.status === 'paid') {
-			await updateAfterOrderPaid(order, session);
+			// Claim the transition before issuing anything: free payments reach here twice by
+			// design, and two split payments can each cover the full total and both be confirmed.
+			// Tickets, stock decrements and subscription cycles do not survive being applied twice.
+			const claimed = await collections.orders.findOneAndUpdate(
+				{ _id: order._id, paidEffectsAppliedAt: { $exists: false } },
+				{ $set: { paidEffectsAppliedAt: new Date() } },
+				{ returnDocument: 'after', session }
+			);
+
+			if (claimed.value) {
+				order = claimed.value;
+				await updateAfterOrderPaid(order, session);
+			}
+		}
+
+		if (!alreadyPaid) {
+			await logAccountingEvent(
+				{
+					eventType: 'paymentDone',
+					before: { status: 'pending' },
+					after: {
+						status: 'paid',
+						method: payment.method,
+						...(payment.customPaymentMethod && {
+							customPaymentMethod: {
+								id: payment.customPaymentMethod.id,
+								label: payment.customPaymentMethod.label
+							}
+						}),
+						paymentId: payment._id.toString(),
+						invoiceNumber,
+						received,
+						vat: orderVatAccountingSnapshot(order),
+						...(order.discount && { discount: order.discount }),
+						...(order.currencySnapshot?.main?.discount && {
+							discountAmount: orderCurrencyAmounts(order, (entry) => entry.discount)
+						})
+					},
+					objectId: order._id.toString(),
+					objectType: 'order'
+				},
+				session
+			);
+
+			if (isOrderFullyPaid(order)) {
+				await logAccountingEvent(
+					{
+						eventType: 'orderPaid',
+						before: { status: 'pending' },
+						after: {
+							status: 'paid',
+							invoiceNumber,
+							paymentsCount: order.payments.length,
+							totalPrice: order.currencySnapshot?.main?.totalPrice
+						},
+						objectId: order._id.toString(),
+						objectType: 'order'
+					},
+					session
+				);
+			}
 		}
 
 		return ret.value;
 	};
-	return params?.providedSession ? await fn(params.providedSession) : await withTransaction(fn);
+	const updated = params?.providedSession
+		? await fn(params.providedSession)
+		: await withTransaction(fn);
+
+	// Fire-and-forget per-product paid-order webhook (issue #2646). After the transaction so a
+	// network failure can never roll back the paid status; `!alreadyPaid` fires exactly once per
+	// payment, so re-processing an already-paid order and the free-order double-call don't
+	// double-fire. `firstPaidTransition` overrides the guard for free payments: `addOrderPayment`
+	// pre-stamps `paidAt` at creation for `paymentMethod === 'free'`, so `alreadyPaid` reads true
+	// on the very first call and the naked guard would swallow the webhook (issue #2647 review).
+	// `.catch()` is mandatory: the helper's product query and Promise.all sit outside its internal
+	// per-target try/catch, so a Mongo hiccup would otherwise be an unhandled rejection that
+	// crashes the process — after the payment is already committed.
+	if ((!alreadyPaid || params?.firstPaidTransition) && updated.status === 'paid') {
+		void firePaidOrderWebhooks(updated).catch((err) => {
+			console.error('[paidOrderWebhook] failed to fire for order', updated.number, err);
+		});
+	}
+
+	return updated;
 }
 
 export async function onOrderPaymentFailed(
 	order: Order,
 	payment: Order['payments'][0],
 	reason: Extract<OrderPaymentStatus, 'canceled' | 'expired' | 'failed'>,
-	opts?: { preserveOrderStatus?: boolean; session?: ClientSession }
+	/**
+	 * `terminal` says this failure closes the matter. A card payment that fails in the shop does
+	 * not: the customer retries on the same order, so the order stays pending. A till reporting an
+	 * outcome after the fact is the other case — nothing more will happen on that order.
+	 */
+	opts?: { preserveOrderStatus?: boolean; terminal?: boolean; session?: ClientSession }
 ): Promise<Order> {
 	if (!order.payments.includes(payment)) {
 		throw new Error('Sync broken between order and payment');
@@ -439,13 +392,18 @@ export async function onOrderPaymentFailed(
 	const ret = await collections.orders.findOneAndUpdate(
 		{
 			_id: order._id,
-			'payments._id': payment._id
+			// The caller's copy may predate a settlement: never let it overwrite a paid payment.
+			payments: { $elemMatch: { _id: payment._id, status: { $in: ['pending', 'failed'] } } }
 		},
 		{
 			$set: {
 				'payments.$.status': reason,
+				updatedAt: new Date(),
 				...(order.payments.every(
-					(payment) => payment.status === 'canceled' || payment.status === 'expired'
+					(payment) =>
+						payment.status === 'canceled' ||
+						payment.status === 'expired' ||
+						(opts?.terminal && payment.status === 'failed')
 				) &&
 					order.status === 'pending' &&
 					!opts?.preserveOrderStatus && {
@@ -453,7 +411,12 @@ export async function onOrderPaymentFailed(
 					})
 			},
 			$unset: {
-				'payments.$.posTapToPay': 1
+				'payments.$.posTapToPay': 1,
+				// If an onchain TX left the mempool without being mined, the payment
+				// expires as if it was never seen — drop the "awaiting confirmation" mark
+				// and the RBF grace timer.
+				'payments.$.awaitingConfirmation': 1,
+				'payments.$.mempoolMissingSince': 1
 			}
 		},
 		{ returnDocument: 'after', session: opts?.session }
@@ -486,7 +449,7 @@ export async function onOrderPaymentFailed(
 		}
 	}
 	if (!ret.value) {
-		throw new Error('Failed to update order');
+		throw error(409, 'Payment is no longer pending');
 	}
 	if (
 		order.status !== ret.value.status &&
@@ -505,9 +468,168 @@ export async function onOrderPaymentFailed(
 			}
 		);
 	}
+	if (
+		runtimeConfig.dataCleanup.onOrderExpireOrCancel &&
+		order.status !== ret.value.status &&
+		(ret.value.status === 'canceled' || ret.value.status === 'expired')
+	) {
+		try {
+			await anonymizeOrderData(order._id);
+		} catch (err) {
+			console.error('Failed to anonymize order data:', order._id, err);
+		}
+	}
 	order = ret.value;
 
 	return order;
+}
+
+export async function cancelPayment(
+	params: { id: string; paymentId: string },
+	redirectUrl: string
+): Promise<never> {
+	const order = await collections.orders.findOne({ _id: params.id });
+
+	if (!order) {
+		throw error(404, 'Order not found');
+	}
+
+	const payment = order.payments.find((p) => p._id.equals(params.paymentId));
+
+	if (!payment) {
+		throw error(404, 'Payment not found');
+	}
+
+	if (payment.status !== 'pending') {
+		throw error(400, 'Payment is not pending');
+	}
+
+	await onOrderPaymentFailed(order, payment, 'canceled');
+	throw redirect(303, redirectUrl);
+}
+
+type PollingProcessor = PaymentProcessorDefinition &
+	Required<Pick<PaymentProcessorDefinition, 'checkPayment'>>;
+
+/**
+ * The processor the order routine asks about a pending payment, if one follows it.
+ *
+ * Processor and method must both match: a tap-to-pay payment is 'point-of-sale' with a card
+ * processor, and is not that processor's to settle. One without checkPayment settles out of band.
+ */
+export function processorFollowing(payment: Order['payments'][number]): PollingProcessor | null {
+	const pp = payment.processor ? getProcessor(payment.processor) : undefined;
+	return pp?.checkPayment && pp.meta.method === payment.method && pp.isEnabled()
+		? (pp as PollingProcessor)
+		: null;
+}
+
+/**
+ * Expire a pending payment marked `expireAtDeadline` whose deadline is past: no processor follows
+ * it, so nothing else would ever close it, nor the order waiting on it. Returns the order as it
+ * stands afterwards, or null when the payment is left as it is.
+ *
+ * The mark is required: bank transfers and other payments carry a deadline that was never
+ * enforced, and must not start expiring.
+ */
+export async function expireUnfollowedPayment(
+	order: Order,
+	payment: Order['payments'][number],
+	now = new Date()
+): Promise<Order | null> {
+	if (
+		!payment.expireAtDeadline ||
+		payment.status !== 'pending' ||
+		!payment.expiresAt ||
+		payment.expiresAt >= now
+	) {
+		return null;
+	}
+	// A processor that can be asked decides on its own payments, deadline included.
+	if (processorFollowing(payment)) {
+		return null;
+	}
+	return onOrderPaymentFailed(order, payment, 'expired');
+}
+
+export async function anonymizeOrderData(orderId: string): Promise<boolean> {
+	const order = await collections.orders.findOne(
+		{ _id: orderId, dataAnonymized: { $ne: true } },
+		{ projection: { shippingAddress: 1, billingAddress: 1, customCheckoutFields: 1 } }
+	);
+	if (!order) {
+		return false;
+	}
+
+	const $set: Record<string, unknown> = {
+		dataAnonymized: true,
+		annotatedAt: new Date()
+	};
+	if (order.shippingAddress) {
+		$set.shippingAddress = {
+			country: order.shippingAddress.country,
+			zip: order.shippingAddress.zip
+		};
+	}
+	if (order.billingAddress) {
+		$set.billingAddress = { country: order.billingAddress.country, zip: order.billingAddress.zip };
+	}
+	if (order.customCheckoutFields?.some((f) => f.isPersonalData)) {
+		$set.customCheckoutFields = order.customCheckoutFields.map((f) => {
+			if (!f.isPersonalData) {
+				return f;
+			}
+			const cleaned: Record<string, unknown> = {
+				fieldId: f.fieldId,
+				slug: f.slug,
+				name: f.name,
+				label: f.label,
+				type: f.type,
+				isPersonalData: true
+			};
+			if (f.address) {
+				cleaned.address = { country: f.address.country, zip: f.address.zip };
+			} else {
+				cleaned.value = '';
+			}
+			return cleaned;
+		});
+	}
+
+	const result = await collections.orders.updateOne(
+		{ _id: orderId, dataAnonymized: { $ne: true } },
+		{
+			$set,
+			$unset: {
+				clientIp: 1,
+				notes: 1,
+				'user.userId': 1,
+				'user.email': 1,
+				'user.npub': 1,
+				'user.secondaryEmails': 1,
+				'user.ssoIds': 1,
+				'user.sessionId': 1,
+				'user.userLogin': 1,
+				'user.userAlias': 1,
+				'user.userRoleId': 1,
+				'user.userHasPosOptions': 1,
+				'notifications.paymentStatus.npub': 1,
+				'notifications.paymentStatus.email': 1
+			}
+		}
+	);
+	if (!result.modifiedCount) {
+		return false;
+	}
+
+	// The API call journal keeps copies of what the API sent and answered about this order.
+	const personalSlugs = (order.customCheckoutFields ?? [])
+		.filter((field) => field.isPersonalData)
+		.map((field) => field.slug);
+	await eraseOrderPersonalDataFromApiV1Logs(orderId, personalSlugs).catch((err) =>
+		console.error(`[api/v1] could not erase order ${orderId} from the call log`, err)
+	);
+	return true;
 }
 
 export async function lastInvoiceNumber(): Promise<number | undefined> {
@@ -560,8 +682,38 @@ export async function lastInvoiceNumber(): Promise<number | undefined> {
 	)?.invoiceNumber;
 }
 
+// The justification and the login are typed by staff, and the owner reads this mail as an audit
+// trail, so they must not be able to add markup to it.
+export function discountAlertHtml(params: {
+	amount: string;
+	discountInSats: number;
+	orderId: string;
+	orderNumber: number;
+	total: string;
+	userLogin?: string;
+	justification?: string;
+}): string {
+	return `A discount of ${params.amount} (${
+		params.discountInSats
+	} SAT) has been applied to the <a href="${ORIGIN}/order/${params.orderId}">order ${
+		params.orderNumber
+	}</a> (${params.total}). The discount was applied by ${escapeHtml(
+		params.userLogin ?? ''
+	)}. Justification: ${escapeHtml(params.justification ?? '-')} `;
+}
+
+// A till sells under the cashier's account, so a subscription is bought from the product page.
+export function sellsSubscriptionAtTill(
+	user: UserIdentifier,
+	products: Array<Pick<Product, 'type'>>
+): boolean {
+	const soldAtTill = user.userHasPosOptions || user.userRoleId === POS_ROLE_ID;
+	return !!soldAtTill && products.some((product) => product.type === 'subscription');
+}
+
 export async function createOrder(
 	items: Array<{
+		_id?: ObjectId;
 		quantity: number;
 		product: Product;
 		customPrice?: { amount: number; currency: Currency };
@@ -601,6 +753,7 @@ export async function createOrder(
 		clientIp?: string;
 		note?: string;
 		receiptNote?: string;
+		customCheckoutFields?: CollectedCheckoutField[];
 		engagements?: {
 			acceptedTermsOfUse?: boolean;
 			acceptedIPCollect?: boolean;
@@ -609,15 +762,70 @@ export async function createOrder(
 		};
 		onLocation?: boolean;
 		paymentTimeOut?: number;
+		posSubtype?: string;
+		/** Optional Face A / PoS stable payment id persisted on the first payment row. */
+		externalPaymentId?: string;
+		customPaymentMethodId?: string;
+		peopleCountFromPosUi?: number;
 		session?: ClientSession;
+		promoCode?: string;
+		channel?: import('$lib/types/Discount').DiscountChannel;
+		/**
+		 * When true, skip shop auto percentage discounts (Face A / external PoS already priced lines).
+		 * Manual `params.discount` (POS employee discount) is unaffected.
+		 */
+		skipAutoDiscounts?: boolean;
+		/** Reference the public API caller gave for this order, kept on it as sent. */
+		externalOrderId?: string;
+		externalSourceApiKeyId?: ObjectId;
+		orderLabelIds?: string[];
+		/** Notify nobody about this order's payments, neither the customer nor the shop. */
+		skipNotifications?: boolean;
+		/** When provided, used as Order.createdAt at insert instead of new Date(). */
+		createdAt?: Date;
 	}
 ): Promise<Order['_id']> {
+	// Every channel creates orders through here, so none can forget a product's restriction.
+	if (
+		paymentMethod &&
+		!restrictToProducts(
+			[paymentMethod],
+			items.map((item) => item.product)
+		).length
+	) {
+		throw error(400, 'Payment method not available for these products');
+	}
+
+	if (
+		sellsSubscriptionAtTill(
+			params.user,
+			items.map((item) => item.product)
+		)
+	) {
+		throw error(400, 'Subscriptions are not sold at the point of sale');
+	}
+
 	const npubAddress = params.notifications?.paymentStatus?.npub;
 	const email = params.notifications?.paymentStatus?.email;
 
+	// The order is filed under the notification address too (see `user` on the document below), and
+	// that is the identity the payment later credits the subscription to. Deciding the price from
+	// the session alone would let a new session with the same address buy at the intro price for
+	// ever while extending the same subscription. Deliberately not used for discount eligibility:
+	// there, honouring a self-asserted address would hand over someone else's subscriber pricing.
+	const subscriptionUser: UserIdentifier = {
+		...params.user,
+		...(!params.user.email && email && { email }),
+		...(!params.user.npub && npubAddress && { npub: npubAddress })
+	};
+
+	// With no contact mode available, checkout asks for an email anyway, for the staff to use
 	const canBeNotified = !!(
 		npubAddress ||
-		((runtimeConfig.contactModesForceOption || emailsEnabled) && email)
+		((runtimeConfig.contactModesForceOption ||
+			isEmailConfigured() ||
+			!availableContactModes().length) &&
+			email)
 	);
 
 	if (
@@ -626,7 +834,10 @@ export async function createOrder(
 		paymentMethod !== null &&
 		!params.user.userHasPosOptions
 	) {
-		throw error(400, emailsEnabled ? 'Missing npub address or email' : 'Missing npub address');
+		throw error(
+			400,
+			isEmailConfigured() ? 'Missing npub address or email' : 'Missing npub address'
+		);
 	}
 
 	const products = items.map((item) => item.product);
@@ -656,13 +867,12 @@ export async function createOrder(
 					`Product ${item.product.name} is a booking, please provide booking time and duration`
 				);
 			}
-			if (item.booking.start <= new Date()) {
-				throw error(400, `Product ${item.product.name} booking start time is in the past`);
-			}
 			if (item.booking.end <= item.booking.start) {
 				throw error(400, `Product ${item.product.name} booking end time is before start time`);
 			}
-			const durationMinutes = differenceInMinutes(item.booking.end, item.booking.start);
+			const durationMinutes = item.booking.bookedDates?.length
+				? item.booking.bookedDates.length * item.product.bookingSpec.slotMinutes
+				: differenceInMinutes(item.booking.end, item.booking.start);
 
 			if (durationMinutes < item.product.bookingSpec.slotMinutes) {
 				throw error(
@@ -689,9 +899,10 @@ export async function createOrder(
 	};
 
 	if (!isDigital) {
-		if (!params.shippingAddress) {
+		// onLocation (Face A PoS / pickup): do not require shippingAddress even for shippable SKUs.
+		if (!params.shippingAddress && !params.onLocation) {
 			throw error(400, 'Shipping address is required');
-		} else {
+		} else if (params.shippingAddress) {
 			const { country } = params.shippingAddress;
 			if (!params.reasonOfferDeliveryFees) {
 				shippingPrice.amount = computeDeliveryFees(
@@ -709,7 +920,7 @@ export async function createOrder(
 	}
 
 	const discountInfo =
-		params.user.userHasPosOptions && params?.discount?.amount ? params.discount : null;
+		params.user.userHasPosOptions && params?.discount?.amount ? params.discount : undefined;
 
 	const vatProfiles = products.some((p) => p.vatProfileId)
 		? await collections.vatProfiles
@@ -725,102 +936,106 @@ export async function createOrder(
 			paidUntil: { $gt: new Date() }
 		})
 		.toArray();
-	const discounts = paidSubs.length
-		? await collections.discounts
-				.aggregate<{
-					_id: Product['_id'] | null;
-					discountPercent: number;
-					subscriptionIds: Discount['subscriptionIds'];
-				}>([
-					{
-						$match: {
-							$or: [
-								{ wholeCatalog: true },
-								{ productIds: { $in: items.map((p) => p.product._id) } }
-							],
-							subscriptionIds: { $in: paidSubs.map((sub) => sub.productId) },
-							beginsAt: {
-								$lt: new Date()
-							},
-							mode: 'percentage',
-							$and: [
-								{
-									$or: [
-										{
-											endsAt: { $gt: new Date() }
-										},
-										{
-											endsAt: null
-										}
-									]
-								}
-							]
-						}
-					},
-					{
-						$sort: {
-							percentage: -1
-						}
-					},
-					{
-						$project: {
-							productIds: 1,
-							percentage: 1,
-							subscriptionIds: 1,
-							_id: 0
-						}
-					},
-					{
-						$unwind: {
-							path: '$productIds',
-							preserveNullAndEmptyArrays: true
-						}
-					},
-					{
-						$group: {
-							_id: { $ifNull: ['$productIds', null] },
-							discountPercent: { $first: '$percentage' },
-							subscriptionIds: { $push: '$subscriptionIds' }
-						}
-					}
-				])
-				.toArray()
-		: [];
+	// Pick the best applicable auto discount based on the order's conditions.
+	// Face A / external API passes skipAutoDiscounts so PoS-priced totals are not rewritten.
+	let discountSubscriptions: string[] = [];
+	// Read again when the order is written, to record which auto discount it got.
+	let bestAutoDiscount: ReturnType<typeof selectBestDiscount> | undefined;
+	if (!params.skipAutoDiscounts) {
+		const activeDiscounts = await getActivePercentageDiscounts();
+		bestAutoDiscount = selectBestDiscount(activeDiscounts, items, {
+			userSubscriptionIds: paidSubs.map((s) => s.productId),
+			promoCode: params.promoCode,
+			channel: params.channel,
+			paymentMethod: paymentMethod ?? undefined,
+			deliveryCountry: params.userVatCountry,
+			billingCountry: params.billingAddress?.country,
+			userContactAddresses: collectUserAddresses(params.user),
+			cartItems: items.map((i) => ({
+				productId: i.product._id,
+				quantity: i.quantity,
+				tagIds: i.product.tagIds
+			})),
+			isLoggedIn: isAuthenticated(params.user)
+		});
 
-	const wholeDiscount = discounts.find((d) => d._id === null)?.discountPercent;
-	const discountByProductId = new Map(
-		discounts
-			.filter((d) => d._id !== null)
-			.map((d) => [
-				d._id,
-				wholeDiscount !== undefined && wholeDiscount > d.discountPercent
-					? wholeDiscount
-					: d.discountPercent
-			])
-	);
+		const bestDiscountSubIds = bestAutoDiscount?.discount.subscriptionIds;
+		const usedSubIds = bestDiscountSubIds?.length
+			? paidSubs
+					.filter((sub) => bestDiscountSubIds.includes(sub.productId))
+					.map((sub) => sub.productId)
+			: [];
+		// A subscription bought in this very order that opened the discount, when the discount accepts
+		// one in the cart: the note names it, so the shop sees why a non-member got the member price.
+		const subIdsBoughtNow =
+			bestDiscountSubIds?.length && bestAutoDiscount?.discount.acceptSubscriptionInCart
+				? bestDiscountSubIds.filter(
+						(id) => !usedSubIds.includes(id) && items.some((item) => item.product._id === id)
+				  )
+				: [];
+		discountSubscriptions = [
+			...usedSubIds,
+			...subIdsBoughtNow.map((id) => `${id} (bought in this order)`)
+		];
 
-	const discountSubIds = new Set(discounts.flatMap((d) => d.subscriptionIds));
-	const usedSubIds = paidSubs
-		.filter((sub) => discountSubIds.has(sub.productId))
-		.map((sub) => sub.productId);
+		for (const item of items) {
+			// POS per-item manual discount has highest priority — preserve it via ??=
+			item.discountPercentage ??= bestAutoDiscount?.discountByProduct.get(item.product._id);
+		}
+	}
+
+	// Subscription pricing schedule: override the billed amount with the current phase price
+	// so `computePriceInfo` and downstream totals reflect it. The active phase comes from the
+	// existing subscription's snapshot (renewal path); otherwise the product's own schedule
+	// kicks in at initial purchase. Legacy subs and products without a schedule are unaffected.
+	for (const item of items) {
+		if (item.product.type !== 'subscription') {
+			continue;
+		}
+		const existing = await collections.paidSubscriptions.findOne(
+			{ ...userQuery(subscriptionUser), productId: item.product._id },
+			{
+				projection: { pricingScheduleSnapshot: 1, pricingScheduleCursor: 1 },
+				session: params.session
+			}
+		);
+		if (existing?.pricingScheduleSnapshot && !existing.cancelledAt) {
+			const cursor = existing.pricingScheduleCursor ?? 0;
+			const phase = existing.pricingScheduleSnapshot.phases[cursor];
+			if (phase) {
+				item.customPrice = {
+					amount: phase.priceAmount,
+					currency: existing.pricingScheduleSnapshot.currency
+				};
+			}
+		} else if (!existing && item.product.pricingSchedule?.length) {
+			const phase = item.product.pricingSchedule[0];
+			item.customPrice = {
+				amount: phase.priceAmount,
+				currency: item.product.price.currency
+			};
+		}
+	}
 
 	const priceInfo = computePriceInfo(items, {
 		bebopCountry: runtimeConfig.vatCountry,
 		deliveryFees: shippingPrice,
+		deliveryFeesVatProfileId: runtimeConfig.deliveryFees.vatProfileId,
+		deliveryFeesVatIncluded: runtimeConfig.deliveryFees.vatIncludedReference,
 		discount: discountInfo,
 		freeProductUnits: await freeProductsForUser(
 			params.user,
 			items.map((item) => item.product._id)
 		),
 		userCountry: params.userVatCountry,
-		vatExempted,
+		vatExempted: runtimeConfig.vatExempted,
+		vatFreeOrder: !!params.reasonFreeVat,
 		vatNullOutsideSellerCountry: runtimeConfig.vatNullOutsideSellerCountry,
 		vatProfiles,
 		vatSingleCountry: runtimeConfig.vatSingleCountry
 	});
 
 	for (const { item, price } of items.map((item, i) => ({ item, price: priceInfo.perItem[i] }))) {
-		item.discountPercentage ??= discountByProductId.get(item.product._id) ?? wholeDiscount;
 		if (price.usedFreeUnits) {
 			let quantityToConsume = price.usedFreeUnits;
 			const freeProductSubscriptions = await collections.paidSubscriptions
@@ -846,8 +1061,9 @@ export async function createOrder(
 				const toUse = Math.min(quantityToConsume, subAvailable);
 				quantityToConsume -= toUse;
 
-				await collections.paidSubscriptions.updateOne(
-					{ _id: sub._id },
+				// The read above can be stale when two orders draw on the same allowance at once.
+				const consumed = await collections.paidSubscriptions.updateOne(
+					{ _id: sub._id, [`freeProductsById.${item.product._id}.available`]: { $gte: toUse } },
 					{
 						$inc: {
 							[`freeProductsById.${item.product._id}.used`]: toUse,
@@ -859,6 +1075,9 @@ export async function createOrder(
 					},
 					{ session: params.session }
 				);
+				if (!consumed.modifiedCount) {
+					throw error(409, 'Free product allowance changed, please try again');
+				}
 
 				usedSources.push({ subscriptionId: sub._id, quantity: toUse });
 			}
@@ -872,7 +1091,6 @@ export async function createOrder(
 	const totalSatoshis = toSatoshis(priceInfo.totalPriceWithVat, priceInfo.currency);
 	const partialSatoshis = toSatoshis(priceInfo.partialPriceWithVat, priceInfo.currency);
 
-	const orderNumber = await generateOrderNumber();
 	const orderId = crypto.randomUUID();
 
 	let discount: {
@@ -884,27 +1102,6 @@ export async function createOrder(
 			currency: params.discount.type === 'fiat' ? runtimeConfig.mainCurrency : 'SAT',
 			amount: params.discount.type === 'fiat' ? params?.discount?.amount : priceInfo.discount
 		};
-
-		await collections.emailNotifications.insertOne({
-			_id: new ObjectId(),
-			createdAt: new Date(),
-			updatedAt: new Date(),
-			subject: 'NEW DISCOUNT',
-			htmlContent: `A discount of ${params?.discount?.amount}${
-				params.discount.type === 'fiat' ? runtimeConfig.mainCurrency : '%'
-			} (${toCurrency(
-				'SAT',
-				priceInfo.discount,
-				priceInfo.currency
-			)} SAT) has been applied to the <a href="${ORIGIN}/order/${orderId}">order ${orderNumber}</a> (${toCurrency(
-				runtimeConfig.mainCurrency,
-				totalSatoshis,
-				'SAT'
-			)}${runtimeConfig.mainCurrency}). The discount was applied by ${
-				params.user.userLogin
-			}. Justification: ${params?.discount?.justification ?? '-'} `,
-			dest: runtimeConfig.sellerIdentity?.contact.email || SMTP_USER
-		});
 	}
 
 	const subscriptions = items.filter((item) => item.product.type === 'subscription');
@@ -923,16 +1120,17 @@ export async function createOrder(
 			);
 		}
 
-		const existingSubscription = await collections.paidSubscriptions.findOne({
-			...userQuery(params.user),
-			productId: product._id
-		});
+		const existingSubscription = await collections.paidSubscriptions.findOne(
+			{
+				...userQuery(subscriptionUser),
+				productId: product._id
+			},
+			{ session: params.session }
+		);
 
 		if (existingSubscription) {
-			if (
-				subSeconds(existingSubscription.paidUntil, runtimeConfig.subscriptionReminderSeconds) >
-				new Date()
-			) {
+			const reminderSeconds = currentFundingReminderSeconds(existingSubscription, product);
+			if (subSeconds(existingSubscription.paidUntil, reminderSeconds) > new Date()) {
 				throw error(
 					400,
 					'You already have an active subscription for this product: ' +
@@ -942,12 +1140,15 @@ export async function createOrder(
 			}
 		}
 
+		// `payment` was replaced by the `payments` array long ago, so this filter matched nothing
+		// and the guard never fired — letting a buyer stack unpaid orders that each snapshot the
+		// pricing schedule's intro phase, then pay them all at the intro price.
 		if (
 			await collections.orders.countDocuments(
 				{
-					...userQuery(params.user),
+					...userQuery(subscriptionUser),
 					'items.product._id': product._id,
-					'payment.status': 'pending'
+					status: 'pending'
 				},
 				{ limit: 1 }
 			)
@@ -961,26 +1162,38 @@ export async function createOrder(
 	}
 	const billingAddress = params.billingAddress || params.shippingAddress;
 
-	if (runtimeConfig.isBillingAddressMandatory && !params.billingAddress) {
+	// A counter sale has no address form and no address to collect: the buyer is at the till, and the
+	// shop's own country is the one that applies. `/pos/touch` and `/api/v1` both create their orders
+	// without a billing address, so the mandatory-billing rule cannot reach them. `nostr-bot` is the
+	// third channel without a form, and refuses the whole checkout upfront instead.
+	const collectsBillingAddress = params.channel !== 'pos-touch' && params.channel !== 'api';
+	if (runtimeConfig.isBillingAddressMandatory && !params.billingAddress && collectsBillingAddress) {
 		throw error(400, 'Missing billing address for deliveryless order');
 	}
 
-	if (paymentMethod === 'free' && totalSatoshis !== 0) {
+	if (
+		paymentMethod === 'free' &&
+		toCurrency(runtimeConfig.mainCurrency, totalSatoshis, 'SAT') > 0
+	) {
 		throw error(400, "You can't use free payment method on this order");
 	}
 
 	for (const item of items) {
-		if (
-			item.product.variations?.length &&
-			!item.product.payWhatYouWant &&
-			checkProductVariationsIntegrity(item.product, item.chosenVariations)
-		) {
-			item.customPrice = {
+		if (!item.product.variations?.length) {
+			continue;
+		}
+		if (!checkProductVariationsIntegrity(item.product, item.chosenVariations)) {
+			throw error(400, 'error matching on variations choice');
+		}
+		if (!item.product.payWhatYouWant) {
+			// Only when the caller priced nothing. A line that already carries a price was priced by
+			// whoever knows what was charged — the cart when the line was added, the till when it was
+			// rung up. This runs after the order total is computed, so overwriting it cannot correct
+			// the total: it only leaves the line contradicting the order it belongs to.
+			item.customPrice ??= {
 				amount: productPriceWithVariations(item.product, item.chosenVariations),
 				currency: item.product.price.currency
 			};
-		} else if (item.product.variations?.length && !item.product.payWhatYouWant) {
-			throw error(400, 'error matching on variations choice');
 		}
 	}
 	const physicalCartMinAmount = runtimeConfig.physicalCartMinAmount;
@@ -1003,7 +1216,8 @@ export async function createOrder(
 							_id: item.booking._id,
 							productId: item.product._id,
 							start: item.booking.start,
-							end: item.booking.end as Date | null
+							end: item.booking.end as Date | null,
+							bookedDates: item.booking.bookedDates
 					  }
 					: undefined
 			)
@@ -1026,46 +1240,90 @@ export async function createOrder(
 				}
 
 				const startTime = toZonedTime(time.start, bookingSpec.schedule.timezone);
-				const startDay = startOfDay(startTime.getDay() + 6);
+
+				const now = new Date();
+				const is24HourSlot = bookingSpec.slotMinutes === 1440;
+
+				if (is24HourSlot) {
+					const startDay = startOfDay(startTime);
+					const today = startOfDay(toZonedTime(now, bookingSpec.schedule.timezone));
+
+					if (startDay < today) {
+						throw error(
+							400,
+							`Product ${productById[productId].name} booking date is in the past. ` +
+								`Please refresh the page and select a future date.`
+						);
+					}
+				} else {
+					const currentTime = toZonedTime(now, bookingSpec.schedule.timezone);
+
+					if (startTime <= currentTime) {
+						throw error(
+							400,
+							`Product ${productById[productId].name} booking time is in the past. ` +
+								`Please refresh the page and select a future time slot.`
+						);
+					}
+				}
+				const startDay = startOfDay(startTime);
 				const endTime = toZonedTime(time.end, bookingSpec.schedule.timezone);
-				const endDay = endOfDay(subSeconds(endTime, 1).getDay() + 6); // Sub-seconds to allow booking until midnight
+				const endDay = startOfDay(subSeconds(endTime, 1)); // Use startOfDay for comparison, sub-seconds to handle midnight
 
-				if (!isSameDay(startDay, endDay)) {
-					throw error(
-						400,
-						`Product ${productById[productId].name} booking time range must be on the same day`
+				const getDayOfWeek = (date: Date) => dayList[(date.getDay() + 6) % 7];
+
+				if (is24HourSlot) {
+					const daysToValidate = time.bookedDates?.length
+						? time.bookedDates.map((d) => startOfDay(toZonedTime(d, bookingSpec.schedule.timezone)))
+						: eachDayOfInterval({ start: startDay, end: endDay });
+					const unavailable = daysToValidate.find(
+						(day) => !bookingSpec.schedule[getDayOfWeek(day)]
 					);
-				}
+					if (unavailable) {
+						throw error(
+							400,
+							`Product ${productById[productId].name} is not available on ${getDayOfWeek(
+								unavailable
+							)}`
+						);
+					}
+				} else {
+					if (!isSameDay(startDay, endDay)) {
+						throw error(
+							400,
+							`Product ${productById[productId].name} booking time range must be on the same day`
+						);
+					}
 
-				const dayOfWeek = dayList[(startDay.getDay() + 6) % 7];
+					const dayOfWeek = getDayOfWeek(startDay);
+					const daySpec = bookingSpec.schedule[dayOfWeek];
 
-				const daySpec = bookingSpec.schedule[dayOfWeek];
+					if (!daySpec) {
+						throw error(
+							400,
+							`Product ${productById[productId].name} booking time range is not available on ${dayOfWeek}`
+						);
+					}
 
-				if (!daySpec) {
-					throw error(
-						400,
-						`Product ${productById[productId].name} booking time range is not available on ${dayOfWeek}`
-					);
-				}
+					const minutesStart = startTime.getMinutes() + startTime.getHours() * 60;
+					const minutesEnd = endTime.getMinutes() + endTime.getHours() * 60;
 
-				const minutesStart = startTime.getMinutes() + startTime.getHours() * 60;
-				const minutesEnd = endTime.getMinutes() + endTime.getHours() * 60;
-
-				if (minutesStart < timeToMinutes(daySpec.start)) {
-					throw error(
-						400,
-						`Product ${productById[productId].name} booking time range starts (${minutesToTime(
-							minutesStart
-						)}) before the scheduled opening time (${daySpec.start})`
-					);
-				}
-				if (minutesEnd > (daySpec.end === '00:00' ? timeToMinutes(daySpec.end) : 24 * 60)) {
-					throw error(
-						400,
-						`Product ${productById[productId].name} booking time range ends (${minutesToTime(
-							minutesEnd
-						)}) after the schedule closing time (${daySpec.end})`
-					);
+					if (minutesStart < timeToMinutes(daySpec.start)) {
+						throw error(
+							400,
+							`Product ${productById[productId].name} booking time range starts (${minutesToTime(
+								minutesStart
+							)}) before the scheduled opening time (${daySpec.start})`
+						);
+					}
+					if (minutesEnd > closingMinute(daySpec.end)) {
+						throw error(
+							400,
+							`Product ${productById[productId].name} booking time range ends (${minutesToTime(
+								minutesEnd
+							)}) after the schedule closing time (${daySpec.end})`
+						);
+					}
 				}
 			}
 		}
@@ -1142,52 +1400,133 @@ export async function createOrder(
 				);
 			}
 		}
-
-		await collections.scheduleEvents.insertMany(
-			Object.entries(bookingTimesPerProduct).flatMap(([productId, bookings]) =>
-				bookings.map((booking) => ({
-					_id: booking._id,
-					title: '#' + orderNumber + ' - ' + productById[productId].name,
-					slug: productId + '-' + orderNumber,
-					beginsAt: booking.start,
-					// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-					endsAt: booking.end!,
-					scheduleId: productToScheduleId(productId),
-					orderId: orderId,
-					status: 'pending',
-					orderCreated: false
-				}))
-			)
-		);
 	}
 
-	try {
+	const posDiscount = params.cart?.orderTabId
+		? (
+				await collections.orderTabs.findOne(
+					{ _id: params.cart.orderTabId },
+					{ projection: { discount: 1 } }
+				)
+		  )?.discount
+		: undefined;
+
+	// if discount is tag-based
+	const posDiscountTagName = posDiscount?.tagId
+		? (await collections.tags.findOne({ _id: posDiscount.tagId }))?.name
+		: undefined;
+
+	await withTransaction(async (session) => {
+		if (params.cart) {
+			// Parallel checkouts of one cart all pass the stock and pending-order checks above: only
+			// the one that removes the cart may place its order, and a retried loser finds it gone.
+			const claimed = await collections.carts.deleteOne({ _id: params.cart._id }, { session });
+			if (!claimed.deletedCount) {
+				throw error(409, 'This cart has already been checked out');
+			}
+		}
+
+		const orderNumber = await generateOrderNumber(session);
+
+		if (discount && params.discount && params.user.userHasPosOptions) {
+			await collections.emailNotifications.insertOne(
+				{
+					_id: new ObjectId(),
+					createdAt: new Date(),
+					updatedAt: new Date(),
+					subject: 'NEW DISCOUNT',
+					htmlContent: discountAlertHtml({
+						amount: `${params.discount.amount}${
+							params.discount.type === 'fiat' ? runtimeConfig.mainCurrency : '%'
+						}`,
+						discountInSats: toCurrency('SAT', priceInfo.discount, priceInfo.currency),
+						orderId,
+						orderNumber,
+						total: `${toCurrency(runtimeConfig.mainCurrency, totalSatoshis, 'SAT')}${
+							runtimeConfig.mainCurrency
+						}`,
+						userLogin: params.user.userLogin,
+						justification: params.discount.justification
+					}),
+					dest: runtimeConfig.sellerIdentity?.contact.email || SMTP_USER
+				},
+				{ session }
+			);
+		}
+
 		if (!isEmptyObject(bookingTimesPerProduct)) {
-			// Refetch events to check for conflicts. If so, we'll throw, and it will delete the inserted events
+			const createScheduleEvent = (
+				productId: string,
+				eventId: ObjectId,
+				beginsAt: Date,
+				endsAt: Date,
+				slugSuffix = ''
+			) => ({
+				_id: eventId,
+				title: '#' + orderNumber + ' - ' + productById[productId].name,
+				slug: productId + '-' + orderNumber + slugSuffix,
+				beginsAt,
+				endsAt,
+				scheduleId: productToScheduleId(productId),
+				orderId: orderId,
+				status: 'pending' as const,
+				orderCreated: false
+			});
+
+			await collections.scheduleEvents.insertMany(
+				Object.entries(bookingTimesPerProduct).flatMap(([productId, bookings]) =>
+					bookings.flatMap((booking) =>
+						booking.bookedDates?.length
+							? booking.bookedDates.map((date, index) =>
+									createScheduleEvent(
+										productId,
+										index === 0 ? booking._id : new ObjectId(),
+										date,
+										addDays(date, 1),
+										index > 0 ? '-' + index : ''
+									)
+							  )
+							: [
+									createScheduleEvent(
+										productId,
+										booking._id,
+										booking.start,
+										// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+										booking.end!
+									)
+							  ]
+					)
+				),
+				{ session }
+			);
+
+			// Refetch events to check for conflicts. If so, we'll throw, and the
+			// transaction rollback will remove the scheduleEvents we just inserted.
 			await Promise.all(
 				Object.entries(bookingTimesPerProduct).map(async ([productId, times]) => {
 					const lastTime = times[times.length - 1];
 					const events = await collections.scheduleEvents
-						.find({
-							scheduleId: productToScheduleId(productId),
-							status: { $in: ['pending', 'confirmed'] },
-							...(lastTime.end && {
-								beginsAt: {
-									$lt: lastTime.end
-								}
-							}),
-							$or: [
-								{
-									endsAt: { $exists: false }
-								},
-								{
-									endsAt: { $gt: times[0].start }
-								}
-							],
-							_id: {
-								$nin: times.map((t) => t._id)
-							}
-						})
+						.find(
+							{
+								scheduleId: productToScheduleId(productId),
+								status: { $in: ['pending', 'confirmed'] },
+								orderId: { $ne: orderId },
+								...(lastTime.end && {
+									beginsAt: {
+										$lt: lastTime.end
+									}
+								}),
+								$or: [
+									{
+										endsAt: { $exists: false }
+									},
+									{
+										endsAt: { $gt: times[0].start }
+									}
+								]
+							},
+							{ session }
+						)
 						.project<{
 							_id: Schedule['_id'];
 							isNew: boolean;
@@ -1211,380 +1550,484 @@ export async function createOrder(
 			);
 		}
 
-		await withTransaction(async (session) => {
-			const order: Order = {
-				_id: orderId,
-				locale: params.locale,
-				number: orderNumber,
-				createdAt: new Date(),
-				updatedAt: new Date(),
-				status: 'pending',
-				sellerIdentity: runtimeConfig.sellerIdentity,
-				items: items.map((item, i) => ({
-					quantity: item.quantity,
-					product: item.product,
-					customPrice: item.customPrice,
-					chosenVariations: item.chosenVariations,
-					depositPercentage: item.depositPercentage,
-					discountPercentage: item.discountPercentage,
-					freeQuantity: priceInfo.perItem[i].usedFreeUnits,
-					freeProductSources: item.freeProductSources,
-					...(item.product.bookingSpec &&
-						item.booking && {
-							booking: { start: item.booking.start, end: item.booking.end, _id: item.booking._id }
-						}),
-					vatRate: priceInfo.vatRates[i],
-					currencySnapshot: {
-						main: {
-							price: {
-								amount: toCurrency(
-									runtimeConfig.mainCurrency,
-									item.product.price.amount,
-									item.product.price.currency
-								),
-								currency: runtimeConfig.mainCurrency
-							},
-							...(item.customPrice && {
-								customPrice: {
-									amount: toCurrency(
-										runtimeConfig.mainCurrency,
-										item.customPrice.amount,
-										item.customPrice.currency
-									),
-									currency: runtimeConfig.mainCurrency
-								}
-							})
-						},
-						...(runtimeConfig.secondaryCurrency && {
-							secondary: {
-								price: {
-									amount: toCurrency(
-										runtimeConfig.secondaryCurrency,
-										item.product.price.amount,
-										item.product.price.currency
-									),
-									currency: runtimeConfig.secondaryCurrency
-								},
-								...(item.customPrice && {
-									customPrice: {
-										amount: toCurrency(
-											runtimeConfig.secondaryCurrency,
-											item.customPrice.amount,
-											item.customPrice.currency
-										),
-										currency: runtimeConfig.secondaryCurrency
-									}
-								})
-							}
-						}),
-						...(runtimeConfig.accountingCurrency && {
-							accounting: {
-								price: {
-									amount: toCurrency(
-										runtimeConfig.accountingCurrency,
-										item.product.price.amount,
-										item.product.price.currency
-									),
-									currency: runtimeConfig.accountingCurrency
-								},
-								...(item.customPrice && {
-									customPrice: {
-										amount: toCurrency(
-											runtimeConfig.accountingCurrency,
-											item.customPrice.amount,
-											item.customPrice.currency
-										),
-										currency: runtimeConfig.accountingCurrency
-									}
-								})
-							}
-						}),
-						priceReference: {
-							price: {
-								amount: toCurrency(
-									runtimeConfig.priceReferenceCurrency,
-									item.product.price.amount,
-									item.product.price.currency
-								),
-								currency: runtimeConfig.priceReferenceCurrency
-							},
-							...(item.customPrice && {
-								customPrice: {
-									amount: toCurrency(
-										runtimeConfig.priceReferenceCurrency,
-										item.customPrice.amount,
-										item.customPrice.currency
-									),
-									currency: runtimeConfig.priceReferenceCurrency
-								}
-							})
-						}
-					}
-				})),
-				...(params.shippingAddress && { shippingAddress: params.shippingAddress }),
-				...(billingAddress && { billingAddress: billingAddress }),
-				...(priceInfo.vat.length && { vat: priceInfo.vat }),
-				...(shippingPrice
-					? {
-							shippingPrice
-					  }
-					: undefined),
-				payments: [],
-				notifications: {
-					paymentStatus: {
-						...(npubAddress && { npub: npubAddress }),
-						...(email && { email })
-					}
-				},
-				user: {
-					...params.user,
-					// In case the user didn't authenticate with an email/npub but only added them as notification address
-					// We still add them add orders for the specified email/npub
-					// Mini-downside: if the user put a dummy npub / email, the owner of the npub / email will be able to see the order
-					...(!params.user.email && email && { email }),
-					...(!params.user.npub && npubAddress && { npub: npubAddress })
-				},
-				...(vatExemptedReason && {
-					vatFree: {
-						reason: vatExemptedReason
-					}
-				}),
-				...(discount &&
-					params.discount && {
-						discount: {
-							price: discount,
-							justification: params.discount.justification,
-							type: params.discount.type
+		const order: Order = {
+			_id: orderId,
+			locale: params.locale,
+			number: orderNumber,
+			bebopVersion: PUBLIC_VERSION,
+			createdAt: params.createdAt ?? new Date(),
+			updatedAt: new Date(),
+			status: 'pending',
+			sellerIdentity: runtimeConfig.sellerIdentity,
+			items: items.map((item, i) => ({
+				_id: item._id,
+				quantity: item.quantity,
+				// Strip the webhook config (shared secret) — orders are dumped verbatim by the admin
+				// JSON endpoint and live in plaintext Mongo; the fire path re-reads the live product.
+				product: stripPaidOrderWebhook(item.product),
+				customPrice: item.customPrice,
+				chosenVariations: item.chosenVariations,
+				depositPercentage: item.depositPercentage,
+				discountPercentage: item.discountPercentage,
+				freeQuantity: priceInfo.perItem[i].usedFreeUnits,
+				freeProductSources: item.freeProductSources,
+				...(item.product.bookingSpec &&
+					item.booking && {
+						booking: {
+							start: item.booking.start,
+							end: item.booking.end,
+							_id: item.booking._id,
+							...(item.booking.bookedDates?.length && { bookedDates: item.booking.bookedDates })
 						}
 					}),
-				...(params.clientIp && { clientIp: params.clientIp }),
+				vatRate: priceInfo.vatRates[i],
 				currencySnapshot: {
 					main: {
-						totalPrice: {
-							amount: toCurrency(runtimeConfig.mainCurrency, totalSatoshis, 'SAT'),
-							currency: runtimeConfig.mainCurrency
-						},
-						...(shippingPrice && {
-							shippingPrice: {
-								amount: toCurrency(
-									runtimeConfig.mainCurrency,
-									shippingPrice.amount,
-									shippingPrice.currency
-								),
-								currency: runtimeConfig.mainCurrency
-							}
-						}),
-						...(priceInfo.totalVat && {
-							vat: priceInfo.vat.map(({ price }) => ({
-								amount: toCurrency(runtimeConfig.mainCurrency, price.amount, price.currency),
-								currency: runtimeConfig.mainCurrency
-							}))
-						}),
-						...(discount && {
-							discount: {
-								amount: toCurrency(runtimeConfig.mainCurrency, discount.amount, discount.currency),
-								currency: runtimeConfig.mainCurrency
-							}
+						price: convertAmountToCurrencyForStorage(
+							runtimeConfig.mainCurrency,
+							item.product.price.amount,
+							item.product.price.currency
+						),
+						...(item.customPrice && {
+							customPrice: convertAmountToCurrencyForStorage(
+								runtimeConfig.mainCurrency,
+								item.customPrice.amount,
+								item.customPrice.currency
+							)
 						})
 					},
 					...(runtimeConfig.secondaryCurrency && {
 						secondary: {
-							totalPrice: {
-								amount: toCurrency(runtimeConfig.secondaryCurrency, totalSatoshis, 'SAT'),
-								currency: runtimeConfig.secondaryCurrency
-							},
-							...(shippingPrice && {
-								shippingPrice: {
-									amount: toCurrency(
-										runtimeConfig.secondaryCurrency,
-										shippingPrice.amount,
-										shippingPrice.currency
-									),
-									currency: runtimeConfig.secondaryCurrency
-								}
-							}),
-							...(priceInfo.totalVat && {
-								vat: priceInfo.vat.map(({ price }) => ({
-									amount: toCurrency(
-										// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-										runtimeConfig.secondaryCurrency!,
-										price.amount,
-										price.currency
-									),
-									// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-									currency: runtimeConfig.secondaryCurrency!
-								}))
-							}),
-							...(discount && {
-								discount: {
-									amount: toCurrency(
-										runtimeConfig.secondaryCurrency,
-										discount.amount,
-										discount.currency
-									),
-									currency: runtimeConfig.secondaryCurrency
-								}
+							price: convertAmountToCurrencyForStorage(
+								runtimeConfig.secondaryCurrency,
+								item.product.price.amount,
+								item.product.price.currency
+							),
+							...(item.customPrice && {
+								customPrice: convertAmountToCurrencyForStorage(
+									runtimeConfig.secondaryCurrency,
+									item.customPrice.amount,
+									item.customPrice.currency
+								)
 							})
 						}
 					}),
 					...(runtimeConfig.accountingCurrency && {
 						accounting: {
-							totalPrice: {
-								amount: toCurrency(runtimeConfig.accountingCurrency, totalSatoshis, 'SAT'),
-								currency: runtimeConfig.accountingCurrency
-							},
-							...(shippingPrice && {
-								shippingPrice: {
-									amount: toCurrency(
-										runtimeConfig.accountingCurrency,
-										shippingPrice.amount,
-										shippingPrice.currency
-									),
-									currency: runtimeConfig.accountingCurrency
-								}
-							}),
-							...(priceInfo.totalVat && {
-								vat: priceInfo.vat.map(({ price }) => ({
-									amount: toCurrency(
-										// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-										runtimeConfig.accountingCurrency!,
-										price.amount,
-										price.currency
-									),
-									// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-									currency: runtimeConfig.accountingCurrency!
-								}))
-							}),
-							...(discount && {
-								discount: {
-									amount: toCurrency(
-										runtimeConfig.accountingCurrency,
-										discount.amount,
-										discount.currency
-									),
-									currency: runtimeConfig.accountingCurrency
-								}
+							price: convertAmountToCurrencyForStorage(
+								runtimeConfig.accountingCurrency,
+								item.product.price.amount,
+								item.product.price.currency
+							),
+							...(item.customPrice && {
+								customPrice: convertAmountToCurrencyForStorage(
+									runtimeConfig.accountingCurrency,
+									item.customPrice.amount,
+									item.customPrice.currency
+								)
 							})
 						}
 					}),
 					priceReference: {
+						price: convertAmountToCurrencyForStorage(
+							runtimeConfig.priceReferenceCurrency,
+							item.product.price.amount,
+							item.product.price.currency
+						),
+						...(item.customPrice && {
+							customPrice: convertAmountToCurrencyForStorage(
+								runtimeConfig.priceReferenceCurrency,
+								item.customPrice.amount,
+								item.customPrice.currency
+							)
+						})
+					}
+				}
+			})),
+			...(params.shippingAddress && { shippingAddress: params.shippingAddress }),
+			...(billingAddress && { billingAddress: billingAddress }),
+			...(priceInfo.vat.length && {
+				// Store only the per-rate breakdown; amounts are snapshotted per configured currency
+				// in currencySnapshot.*.vat (issue #2492), never in the internal SAT unit.
+				vat: priceInfo.vat.map(({ rate, country }) => ({ rate, country }))
+			}),
+			...(shippingPrice
+				? {
+						shippingPrice
+				  }
+				: undefined),
+			payments: [],
+			notifications: {
+				paymentStatus: {
+					...(npubAddress && { npub: npubAddress }),
+					...(email && { email })
+				}
+			},
+			user: {
+				...params.user,
+				// In case the user didn't authenticate with an email/npub but only added them as notification address
+				// We still add them add orders for the specified email/npub
+				// Mini-downside: if the user put a dummy npub / email, the owner of the npub / email will be able to see the order
+				...(!params.user.email && email && { email }),
+				...(!params.user.npub && npubAddress && { npub: npubAddress })
+			},
+			...(vatExemptedReason && {
+				vatFree: {
+					reason: vatExemptedReason
+				}
+			}),
+			...(discount &&
+				params.discount && {
+					discount: {
+						price: discount,
+						justification: params.discount.justification,
+						type: params.discount.type
+					}
+				}),
+			...(bestAutoDiscount && { appliedAutoDiscountId: bestAutoDiscount.discount._id }),
+			...(params.clientIp && { clientIp: params.clientIp }),
+			currencySnapshot: {
+				main: {
+					totalPrice: {
+						amount: toCurrency(runtimeConfig.mainCurrency, totalSatoshis, 'SAT'),
+						currency: runtimeConfig.mainCurrency
+					},
+					...(shippingPrice && {
+						shippingPrice: {
+							amount: toCurrency(
+								runtimeConfig.mainCurrency,
+								shippingPrice.amount,
+								shippingPrice.currency
+							),
+							currency: runtimeConfig.mainCurrency
+						}
+					}),
+					...(priceInfo.totalVat && {
+						vat: priceInfo.vat.map(({ price }) => ({
+							amount: toCurrency(runtimeConfig.mainCurrency, price.amount, price.currency),
+							currency: runtimeConfig.mainCurrency
+						}))
+					}),
+					...(discount && {
+						discount: {
+							amount: toCurrency(runtimeConfig.mainCurrency, discount.amount, discount.currency),
+							currency: runtimeConfig.mainCurrency
+						}
+					})
+				},
+				...(runtimeConfig.secondaryCurrency && {
+					secondary: {
 						totalPrice: {
-							amount: toCurrency(runtimeConfig.priceReferenceCurrency, totalSatoshis, 'SAT'),
-							currency: runtimeConfig.priceReferenceCurrency
+							amount: toCurrency(runtimeConfig.secondaryCurrency, totalSatoshis, 'SAT'),
+							currency: runtimeConfig.secondaryCurrency
 						},
 						...(shippingPrice && {
 							shippingPrice: {
 								amount: toCurrency(
-									runtimeConfig.priceReferenceCurrency,
+									runtimeConfig.secondaryCurrency,
 									shippingPrice.amount,
 									shippingPrice.currency
 								),
-								currency: runtimeConfig.priceReferenceCurrency
+								currency: runtimeConfig.secondaryCurrency
 							}
 						}),
 						...(priceInfo.totalVat && {
 							vat: priceInfo.vat.map(({ price }) => ({
 								amount: toCurrency(
-									runtimeConfig.priceReferenceCurrency,
+									// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+									runtimeConfig.secondaryCurrency!,
 									price.amount,
 									price.currency
 								),
-								currency: runtimeConfig.priceReferenceCurrency
+								// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+								currency: runtimeConfig.secondaryCurrency!
 							}))
 						}),
 						...(discount && {
 							discount: {
 								amount: toCurrency(
-									runtimeConfig.priceReferenceCurrency,
+									runtimeConfig.secondaryCurrency,
 									discount.amount,
 									discount.currency
 								),
-								currency: runtimeConfig.priceReferenceCurrency
+								currency: runtimeConfig.secondaryCurrency
 							}
 						})
 					}
-				},
-				notes: [
-					...(items.some((item) => item.discountPercentage)
-						? [
-								{
-									content: `Discount applied: ${items
-										.filter((item) => item.discountPercentage)
-										.map(
-											(item) =>
-												`${item.product.name} (${item.product._id}): ${item.discountPercentage}%`
-										)
-										.join(', ')} because of subscription ${usedSubIds.join(', ')}`,
-									createdAt: new Date(),
-									role: null
-								}
-						  ]
-						: []),
-					...(params.note
-						? [
-								{
-									content: params.note,
-									createdAt: new Date(),
-									role: params.user.userRoleId || CUSTOMER_ROLE_ID,
-									...(params.user && { userId: params.user.userId }),
-									...(npubAddress && { npub: npubAddress }),
-									...(email && { email })
-								}
-						  ]
-						: [])
-				],
-				...(params.receiptNote && { receiptNote: params.receiptNote }),
-				...(params.reasonOfferDeliveryFees && {
-					deliveryFeesFree: {
-						reason: params.reasonOfferDeliveryFees
+				}),
+				...(runtimeConfig.accountingCurrency && {
+					accounting: {
+						totalPrice: {
+							amount: toCurrency(runtimeConfig.accountingCurrency, totalSatoshis, 'SAT'),
+							currency: runtimeConfig.accountingCurrency
+						},
+						...(shippingPrice && {
+							shippingPrice: {
+								amount: toCurrency(
+									runtimeConfig.accountingCurrency,
+									shippingPrice.amount,
+									shippingPrice.currency
+								),
+								currency: runtimeConfig.accountingCurrency
+							}
+						}),
+						...(priceInfo.totalVat && {
+							vat: priceInfo.vat.map(({ price }) => ({
+								amount: toCurrency(
+									// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+									runtimeConfig.accountingCurrency!,
+									price.amount,
+									price.currency
+								),
+								// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+								currency: runtimeConfig.accountingCurrency!
+							}))
+						}),
+						...(discount && {
+							discount: {
+								amount: toCurrency(
+									runtimeConfig.accountingCurrency,
+									discount.amount,
+									discount.currency
+								),
+								currency: runtimeConfig.accountingCurrency
+							}
+						})
 					}
 				}),
-				...(params.engagements && { engagements: params.engagements }),
-				...(params.onLocation && { onLocation: params.onLocation })
-			};
-			await collections.orders.insertOne(order, { session });
-
-			let orderPayment: OrderPayment | undefined = undefined;
-			if (paymentMethod) {
-				const expiresAt = paymentMethodExpiration(paymentMethod, {
-					paymentTimeout: params.paymentTimeOut
-				});
-
-				orderPayment = await addOrderPayment(
-					order,
-					paymentMethod,
-					{ currency: 'SAT', amount: partialSatoshis },
-					{ session, expiresAt }
-				);
-				order.payments.push(orderPayment);
-			}
-
-			if (params.cart) {
-				/** Also delete "old" carts with partial user info */
-				await collections.carts.deleteMany(userQuery(params.cart.user), { session });
-			}
-
-			for (const product of products) {
-				if (product.stock) {
-					await refreshAvailableStockInDb(product._id, session);
+				priceReference: {
+					totalPrice: {
+						amount: toCurrency(runtimeConfig.priceReferenceCurrency, totalSatoshis, 'SAT'),
+						currency: runtimeConfig.priceReferenceCurrency
+					},
+					...(shippingPrice && {
+						shippingPrice: {
+							amount: toCurrency(
+								runtimeConfig.priceReferenceCurrency,
+								shippingPrice.amount,
+								shippingPrice.currency
+							),
+							currency: runtimeConfig.priceReferenceCurrency
+						}
+					}),
+					...(priceInfo.totalVat && {
+						vat: priceInfo.vat.map(({ price }) => ({
+							amount: toCurrency(
+								runtimeConfig.priceReferenceCurrency,
+								price.amount,
+								price.currency
+							),
+							currency: runtimeConfig.priceReferenceCurrency
+						}))
+					}),
+					...(discount && {
+						discount: {
+							amount: toCurrency(
+								runtimeConfig.priceReferenceCurrency,
+								discount.amount,
+								discount.currency
+							),
+							currency: runtimeConfig.priceReferenceCurrency
+						}
+					})
 				}
-			}
-			if (orderPayment?.method === 'free') {
-				await onOrderPayment(order, orderPayment, orderPayment.price, { providedSession: session });
-			}
-		});
-	} catch (e) {
-		if (!isEmptyObject(bookingTimesPerProduct)) {
-			await collections.scheduleEvents.deleteMany({
-				_id: {
-					$in: Object.values(bookingTimesPerProduct).flatMap((times) => times.map((t) => t._id))
+			},
+			notes: [
+				...(items.some((item) => item.discountPercentage)
+					? [
+							{
+								content: `Discount applied${
+									posDiscount
+										? ` (${posDiscount.percentage}% ${
+												posDiscountTagName ? `"${posDiscountTagName}"` : 'for ALL'
+										  })`
+										: ''
+								}: ${items
+									.filter((item) => item.discountPercentage)
+									.map(
+										(item) =>
+											`${item.product.name} (${item.product._id}): ${item.discountPercentage}%`
+									)
+									.join(', ')}${
+									posDiscount?.motive
+										? ` (motive: ${posDiscount.motive})`
+										: discountSubscriptions.length
+										? ` because of subscription ${discountSubscriptions.join(', ')}`
+										: ''
+								}`,
+								createdAt: new Date(),
+								role: null
+							}
+					  ]
+					: []),
+				...(params.note
+					? [
+							{
+								content: params.note,
+								createdAt: new Date(),
+								role: params.user.userRoleId || CUSTOMER_ROLE_ID,
+								...(params.user && { userId: params.user.userId }),
+								...(npubAddress && { npub: npubAddress }),
+								...(email && { email })
+							}
+					  ]
+					: [])
+			],
+			...(params.receiptNote && { receiptNote: params.receiptNote }),
+			...(params.customCheckoutFields?.length && {
+				customCheckoutFields: params.customCheckoutFields
+			}),
+			...(params.reasonOfferDeliveryFees && {
+				deliveryFeesFree: {
+					reason: params.reasonOfferDeliveryFees
 				}
+			}),
+			...(params.engagements && { engagements: params.engagements }),
+			...(params.onLocation !== undefined && { onLocation: params.onLocation }),
+			// A checkout that lost the race for this cart finds the winner's order through it.
+			...(params.cart && { cartId: params.cart._id }),
+			...(params.cart?.orderTabSlug && {
+				orderTabSlug: params.cart.orderTabSlug,
+				orderTabId: params.cart.orderTabId,
+				splitMode: params.cart.splitMode
+			}),
+			...(params.peopleCountFromPosUi !== undefined && {
+				peopleCountFromPosUi: params.peopleCountFromPosUi
+			}),
+			...(params.externalOrderId && { externalOrderId: params.externalOrderId }),
+			...(params.externalSourceApiKeyId && {
+				externalSourceApiKeyId: params.externalSourceApiKeyId
+			}),
+			...(params.orderLabelIds?.length && { orderLabelIds: params.orderLabelIds }),
+			...(params.skipNotifications && { skipNotifications: true })
+		};
+		await collections.orders.insertOne(order, { session });
+
+		let orderPayment: OrderPayment | undefined = undefined;
+		if (paymentMethod) {
+			const expiresAt = paymentMethodExpiration(paymentMethod, {
+				paymentTimeout: params.paymentTimeOut
 			});
+
+			orderPayment = await addOrderPayment(
+				order,
+				paymentMethod,
+				{ currency: 'SAT', amount: partialSatoshis },
+				{
+					session,
+					expiresAt,
+					...(paymentMethod === 'point-of-sale' &&
+						params.posSubtype && { posSubtype: params.posSubtype }),
+					...(params.externalPaymentId && { externalPaymentId: params.externalPaymentId }),
+					...(paymentMethod === 'custom' &&
+						params.customPaymentMethodId && {
+							customPaymentMethodId: params.customPaymentMethodId
+						})
+				}
+			);
+			order.payments.push(orderPayment);
 		}
-		throw e;
-	}
+
+		if (params.cart) {
+			// This is completely unrelated to the process of creating an order, but
+			// inserted here because there's no separation between the implementation of
+			// creating an order and the business process of creating an order.
+			// Unfortunately, the author cannot address this due to time constraints.
+			if (order.orderTabSlug) {
+				await collections.orderTabs.updateMany(
+					{ slug: order.orderTabSlug },
+					{
+						$unset: { 'items.$[elem].cartId': 1 }
+					},
+					{
+						arrayFilters: [{ 'elem.cartId': params.cart._id }],
+						session
+					}
+				);
+			}
+			/** Also delete "old" carts with partial user info */
+			await collections.carts.deleteMany(userQuery(params.cart.user), { session });
+		}
+
+		for (const product of products) {
+			if (product.stock) {
+				await refreshAvailableStockInDb(product._id, session);
+			}
+		}
+	});
 
 	return orderId;
+}
+
+/**
+ * Thrown when a payment record cannot be created/initialised against a PSP.
+ * Caller routes catch it and surface a friendly banner instead of a 402 error page.
+ *
+ * TODO(#2546): classify the cause so the UI can vary the wording.
+ * `kind` should become one of:
+ *  - 'transient' (PSP 5xx, timeout, ECONNREFUSED, 429) → "try again later"
+ *  - 'config' (401/403/400 from PSP, invalid credentials, bad amount) → "contact the shop"
+ *  - 'unknown' (anything else, fallback transient)
+ * Done generically for now since the inner errors aren't typed enough to discriminate safely.
+ */
+export class PaymentGenerationError extends Error {
+	readonly method: PaymentMethod;
+	readonly reason: string;
+	constructor(method: PaymentMethod, reason: string, cause?: unknown) {
+		super(`Payment generation failed for method ${method}: ${reason}`);
+		this.name = 'PaymentGenerationError';
+		this.method = method;
+		this.reason = reason;
+		if (cause) {
+			(this as { cause?: unknown }).cause = cause;
+		}
+	}
+}
+
+/**
+ * Notifies the super-admin (shop owner) that a payment couldn't be initiated against a PSP.
+ *
+ * Pattern lifted from the existing "NEW DISCOUNT" notification at the top of `createOrder`:
+ * insert a row directly into `emailNotifications` with hardcoded HTML, no template lookup.
+ *
+ * Important — we deliberately do NOT include the raw provider error in the email body.
+ * Several PSPs echo back the submitted credential in their error responses (e.g. Stripe
+ * "Invalid API Key provided: sk_..."), and the email can be intercepted, forwarded,
+ * indexed by webmail providers or shared in a multi-recipient inbox. The shopowner
+ * gets enough information here (method, context, order link) to know where to look; the
+ * raw error is still printed to the server logs via the route-level `console.error`.
+ *
+ * TODO(#2546): templatise this once we have a proper admin-managed template for it. Should be
+ * folded into the broader email-notifications rework drafted in PR #1979 — that PR introduces
+ * a generic notification pipeline that will absorb this hardcoded insert as well as the discount
+ * one above.
+ */
+export async function notifySuperAdminPaymentFailure(params: {
+	method: PaymentMethod;
+	context: string;
+	orderId?: string;
+}): Promise<void> {
+	const dest = runtimeConfig.sellerIdentity?.contact.email || SMTP_USER;
+	if (!dest) {
+		return;
+	}
+	const orderLine = params.orderId
+		? `<p>Order: <a href="${ORIGIN}/order/${params.orderId}">${params.orderId}</a></p>`
+		: '';
+	await collections.emailNotifications.insertOne({
+		_id: new ObjectId(),
+		createdAt: new Date(),
+		updatedAt: new Date(),
+		subject: 'PAYMENT GENERATION FAILED',
+		htmlContent:
+			`<p>A payment could not be initiated.</p>` +
+			`<p>Context: ${params.context}</p>` +
+			`<p>Method: ${params.method}</p>` +
+			orderLine +
+			`<p>Please review the configuration of the corresponding payment processor in /admin. ` +
+			`The provider error message is available in the server logs.</p>`,
+		dest
+	});
 }
 
 async function generatePaymentInfo(params: {
@@ -1603,361 +2046,56 @@ async function generatePaymentInfo(params: {
 	meta?: unknown;
 	processor?: PaymentProcessor;
 }> {
-	switch (params.method) {
-		case 'bitcoin':
-			if (isBitcoinNodelessConfigured()) {
-				return {
-					address: bip84Address(
-						runtimeConfig.bitcoinNodeless.publicKey,
-						await generateDerivationIndex()
-					),
-					processor: 'bitcoin-nodeless'
-				};
-			}
-			return {
-				address: await getNewAddress(orderAddressLabel(params.orderId, params.paymentId)),
-				wallet: await currentWallet(),
-				label: orderAddressLabel(params.orderId, params.paymentId),
-				processor: 'bitcoind'
-			};
-		case 'lightning': {
-			const label = (() => {
-				switch (runtimeConfig.lightningQrCodeDescription) {
-					case 'brand':
-						return runtimeConfig.brandName;
-					case 'orderUrl':
-						return `${ORIGIN}/order/${params.orderId}`;
-					case 'brandAndOrderNumber':
-						return `${runtimeConfig.brandName} - Order #${params.orderNumber.toLocaleString('en')}`;
-					default:
-						return '';
-				}
-			})();
-			const satoshis = toSatoshis(params.toPay.amount, params.toPay.currency);
-			if (isSwissBitcoinPayConfigured()) {
-				const invoice = await swissBitcoinPayCreateInvoice({
-					label,
-					orderId: `${params.orderNumber}`,
-					expiresAt: params.expiresAt,
-					toPay: {
-						amount: satoshis,
-						currency: 'SAT'
-					}
-				});
-				return {
-					address: invoice.payment_address,
-					invoiceId: invoice.invoiceId,
-					processor: 'swiss-bitcoin-pay'
-				};
-			} else if (isBtcpayServerConfigured()) {
-				const invoice = await btcpayServerCreateInvoice({
-					label,
-					expiresAt: params.expiresAt,
-					amountInSats: satoshis
-				});
-				return {
-					address: invoice.payment_address,
-					invoiceId: invoice.invoiceId,
-					processor: 'btcpay-server'
-				};
-			} else if (isPhoenixdConfigured()) {
-				// no way to configure an expiration date for now
-				const invoice = await phoenixdCreateInvoice(satoshis, label, params.orderId);
+	const pp = resolveProcessor(params.method);
 
-				return {
-					address: invoice.payment_address,
-					invoiceId: invoice.r_hash,
-					processor: 'phoenixd'
-				};
-			} else if (isLndConfigured()) {
-				const invoice = await lndCreateInvoice(satoshis, {
-					...(params.expiresAt && {
-						expireAfterSeconds: differenceInSeconds(params.expiresAt, new Date())
-					}),
-					label
-				});
-
-				return {
-					address: invoice.payment_request,
-					invoiceId: invoice.r_hash,
-					processor: 'lnd'
-				};
-			} else {
-				throw new Error('No lightning payment processors available.');
-			}
-		}
-		case 'point-of-sale': {
-		}
-		case 'free': {
-			return {};
-		}
-		case 'bank-transfer': {
-			return { address: runtimeConfig.sellerIdentity?.bank?.iban };
-		}
-		case 'card':
-			return await generateCardPaymentInfo(params);
-		case 'paypal':
-			return await generatePaypalPaymentInfo(params);
+	if (!pp) {
+		throw new PaymentGenerationError(
+			params.method,
+			`No payment processor available for method ${params.method}`
+		);
 	}
-}
 
-async function generateCardPaymentInfo(params: {
-	orderId: string;
-	orderNumber: number;
-	toPay: Price;
-	paymentId: ObjectId;
-	expiresAt?: Date;
-}): Promise<{
-	checkoutId: string;
-	meta: unknown;
-	address: string;
-	processor: PaymentProcessor;
-	clientSecret?: string;
-}> {
-	if (isSumupEnabled()) {
-		const resp = await fetch('https://api.sumup.com/v0.1/checkouts', {
-			method: 'POST',
-			headers: {
-				Authorization: `Bearer ${runtimeConfig.sumUp.apiKey}`,
-				'Content-Type': 'application/json'
-			},
-			body: JSON.stringify({
-				amount: toCurrency(
-					runtimeConfig.sumUp.currency,
-					params.toPay.amount,
-					params.toPay.currency
-				),
-				currency: runtimeConfig.sumUp.currency,
-				checkout_reference: params.orderId + '-' + params.paymentId,
-				merchant_code: runtimeConfig.sumUp.merchantCode,
-				redirect_url: `${ORIGIN}/order/${params.orderId}`,
-				description: 'Order ' + params.orderNumber,
-				...(params.expiresAt && {
-					valid_until: params.expiresAt.toISOString()
-				})
-			}),
-			...{ autoSelectFamily: true }
+	try {
+		const result = await pp.createPayment({
+			orderId: params.orderId,
+			orderNumber: params.orderNumber,
+			paymentId: params.paymentId.toHexString(),
+			toPay: params.toPay,
+			expiresAt: params.expiresAt
 		});
-
-		if (!resp.ok) {
-			console.error(await resp.text());
-			throw error(402, 'Sumup checkout creation failed');
-		}
-
-		const json = await resp.json();
-
-		const checkoutId = json.id;
-
-		if (!checkoutId || typeof checkoutId !== 'string') {
-			console.error('no checkout id', json);
-			throw error(402, 'Sumup checkout creation failed');
-		}
-
-		return {
-			checkoutId,
-			meta: json,
-			address: `${ORIGIN}/order/${params.orderId}/payment/${params.paymentId}/pay`,
-			processor: 'sumup'
-		};
+		return { ...result, processor: pp.meta.processor };
+	} catch (err) {
+		throw new PaymentGenerationError(
+			params.method,
+			err instanceof Error ? err.message : 'Payment creation failed',
+			err
+		);
 	}
-
-	if (isStripeEnabled()) {
-		// Create payment intent
-		const response = await fetch('https://api.stripe.com/v1/payment_intents', {
-			method: 'POST',
-			headers: {
-				Authorization: `Bearer ${runtimeConfig.stripe.secretKey}`,
-				'Content-Type': 'application/x-www-form-urlencoded'
-			},
-			body: toUrlEncoded({
-				amount: Math.round(
-					toCurrency(runtimeConfig.stripe.currency, params.toPay.amount, params.toPay.currency) /
-						CURRENCY_UNIT[runtimeConfig.stripe.currency]
-				),
-				currency: runtimeConfig.stripe.currency.toLowerCase(),
-				automatic_payment_methods: {
-					enabled: true
-				},
-				metadata: {
-					orderId: params.orderId,
-					paymentId: params.paymentId.toHexString()
-				},
-				description: 'Order ' + params.orderNumber
-			})
-		});
-
-		if (!response.ok) {
-			console.error(await response.text());
-			throw error(402, 'Stripe payment intent creation failed');
-		}
-
-		const json = await response.json();
-
-		const clientSecret = json.client_secret;
-
-		if (!clientSecret || typeof clientSecret !== 'string') {
-			console.error('no client secret', json);
-			throw error(402, 'Stripe payment intent creation failed');
-		}
-
-		const paymentId = json.id;
-
-		if (!paymentId || typeof paymentId !== 'string') {
-			console.error('no payment id', json);
-			throw error(402, 'Stripe payment intent creation failed');
-		}
-
-		return {
-			checkoutId: paymentId,
-			clientSecret,
-			meta: json,
-			address: `${ORIGIN}/order/${params.orderId}/payment/${params.paymentId}/pay`,
-			processor: 'stripe'
-		};
-	}
-
-	if (isPaypalEnabled()) {
-		return await generatePaypalPaymentInfo(params);
-	}
-
-	throw error(402, 'No card payment processor configured');
-}
-
-async function generatePaypalPaymentInfo(params: {
-	orderId: string;
-	orderNumber: number;
-	toPay: Price;
-	paymentId: ObjectId;
-}): Promise<{
-	checkoutId: string;
-	meta: unknown;
-	address: string;
-	processor: PaymentProcessor;
-}> {
-	const response = await fetch(`${paypalApiOrigin()}/v2/checkout/orders`, {
-		method: 'POST',
-		headers: {
-			Authorization: `Bearer ${await paypalAccessToken()}`,
-			'Content-Type': 'application/json'
-		},
-		body: JSON.stringify({
-			intent: 'CAPTURE',
-			purchase_units: [
-				{
-					amount: {
-						currency_code: runtimeConfig.paypal.currency,
-						value: toCurrency(
-							runtimeConfig.paypal.currency,
-							params.toPay.amount,
-							params.toPay.currency
-						).toFixed(FRACTION_DIGITS_PER_CURRENCY[runtimeConfig.paypal.currency])
-					},
-					description: 'Order ' + params.orderNumber
-				}
-			],
-			application_context: {
-				user_action: 'PAY_NOW',
-				// No need to fill shipping information through PayPal
-				shipping_preference: 'NO_SHIPPING',
-				return_url: `${ORIGIN}/order/${params.orderId}`,
-				cancel_url: `${ORIGIN}/order/${params.orderId}?paymentId=${params.paymentId}&cancel=true`
-			}
-		})
-	});
-
-	if (!response.ok) {
-		console.error(await response.text());
-		throw error(402, 'PayPal checkout creation failed');
-	}
-
-	const json: {
-		id: string;
-		links: Array<{ rel: string; href: string }>;
-	} = await response.json();
-
-	const checkoutId = json.id;
-
-	if (!checkoutId || typeof checkoutId !== 'string') {
-		console.error('no checkout id', json);
-		throw error(402, 'PayPal checkout creation failed');
-	}
-
-	const approveLink = json.links.find((link) => link.rel === 'approve');
-
-	if (!approveLink) {
-		console.error('no approve link', json);
-		throw error(402, 'PayPal checkout creation failed');
-	}
-
-	return {
-		checkoutId,
-		meta: json,
-		address: approveLink.href,
-		processor: 'paypal'
-	};
 }
 
 export function paymentMethodExpiration(
 	paymentMethod: PaymentMethod,
 	opts?: { paymentTimeout?: number }
 ) {
-	return paymentMethod === 'point-of-sale' || paymentMethod === 'bank-transfer'
-		? undefined
-		: paymentMethod === 'lightning' &&
-		  isPhoenixdConfigured() &&
-		  (opts?.paymentTimeout ?? runtimeConfig.desiredPaymentTimeout) > 60
-		? addHours(new Date(), 1)
-		: addMinutes(new Date(), opts?.paymentTimeout ?? runtimeConfig.desiredPaymentTimeout);
+	const timeout = opts?.paymentTimeout ?? runtimeConfig.desiredPaymentTimeout;
+	const declared = resolveProcessor(paymentMethod)?.expiresIn?.(timeout);
+
+	// `null` is a processor saying the payment never expires; absent is no opinion.
+	return declared === null ? undefined : declared ?? addMinutes(new Date(), timeout);
 }
 
-function paymentPrice(paymentMethod: PaymentMethod, price: Price): Price {
-	switch (paymentMethod) {
-		case 'point-of-sale':
-		case 'free':
-		case 'bank-transfer':
-			return {
-				amount: toCurrency(runtimeConfig.mainCurrency, price.amount, price.currency),
-				currency: runtimeConfig.mainCurrency
-			};
-		case 'card':
-			if (isSumupEnabled()) {
-				return {
-					amount: toCurrency(runtimeConfig.sumUp.currency, price.amount, price.currency),
-					currency: runtimeConfig.sumUp.currency
-				};
-			}
+/** Currency a payment via this method is denominated in. */
+function settlementCurrency(paymentMethod: PaymentMethod): Currency {
+	const pp = resolveProcessor(paymentMethod);
 
-			if (isStripeEnabled()) {
-				return {
-					amount: toCurrency(runtimeConfig.stripe.currency, price.amount, price.currency),
-					currency: runtimeConfig.stripe.currency
-				};
-			}
-
-			if (isPaypalEnabled()) {
-				return {
-					amount: toCurrency(runtimeConfig.paypal.currency, price.amount, price.currency),
-					currency: runtimeConfig.paypal.currency
-				};
-			}
-
-			throw error(402, 'No card payment processor configured');
-		case 'paypal':
-			return {
-				amount: toCurrency(runtimeConfig.paypal.currency, price.amount, price.currency),
-				currency: runtimeConfig.paypal.currency
-			};
-		case 'bitcoin':
-			return {
-				amount: toCurrency('BTC', price.amount, price.currency),
-				currency: 'BTC'
-			};
-		case 'lightning':
-			return {
-				amount: toCurrency('SAT', price.amount, price.currency),
-				currency: 'SAT'
-			};
+	if (!pp) {
+		throw new PaymentGenerationError(
+			paymentMethod,
+			`No payment processor configured for method ${paymentMethod}`
+		);
 	}
+
+	return pp.settlementCurrency();
 }
 
 export async function addOrderPayment(
@@ -1966,81 +2104,92 @@ export async function addOrderPayment(
 	price: Price,
 	/**
 	 * `null` expiresAt means the payment method has no expiration
+	 * `ignorePendingPayments` allows creating new payment even if pending payments cover full amount (for PoS)
 	 */
-	opts?: { expiresAt?: Date | null; session?: ClientSession }
+	opts?: {
+		expiresAt?: Date | null;
+		session?: ClientSession;
+		posSubtype?: string;
+		externalPaymentId?: string;
+		customPaymentMethodId?: string;
+		ignorePendingPayments?: boolean;
+	}
 ) {
 	if (order.status !== 'pending') {
 		throw error(400, 'Order is not pending');
 	}
 
-	if (paymentMethod !== 'free' && isOrderFullyPaid(order, { includePendingOrders: true })) {
-		throw error(400, 'Order already fully paid with pending payments');
+	if (
+		paymentMethod !== 'free' &&
+		isOrderFullyPaid(order, { includePendingOrders: !opts?.ignorePendingPayments })
+	) {
+		throw error(400, 'Order already fully paid');
 	}
 
 	// We reuse the same currencies as previous payments
-	const mainCurrency = order.currencySnapshot.main.totalPrice.currency;
-	const secondaryCurrency = order.currencySnapshot.secondary?.totalPrice.currency;
-	const priceReferenceCurrency = order.currencySnapshot.priceReference.totalPrice.currency;
-	const accountingCurrency = order.currencySnapshot.accounting?.totalPrice.currency;
+	const bookCurrencies = orderBookCurrencies(order);
+	const mainCurrency = bookCurrencies.main;
 
+	const remainingAmount = orderAmountWithNoPaymentsCreated(order, {
+		ignorePendingPayments: opts?.ignorePendingPayments
+	});
 	const priceToPay =
-		toCurrency(mainCurrency, price.amount, price.currency) <=
-		orderAmountWithNoPaymentsCreated(order)
+		toCurrency(mainCurrency, price.amount, price.currency) <= remainingAmount
 			? price
-			: {
-					amount: orderAmountWithNoPaymentsCreated(order),
-					currency: mainCurrency
-			  };
+			: { amount: remainingAmount, currency: mainCurrency };
 
 	if (paymentMethod !== 'free' && priceToPay.amount < CURRENCY_UNIT[priceToPay.currency]) {
-		throw error(400, 'Order already fully paid with pending payments');
+		throw error(400, 'Order already fully paid');
 	}
+
+	// A free payment settles itself instantly, so it may only ever cover nothing: any caller
+	// offering it on an order that still owes money would hand out a free order.
+	if (paymentMethod === 'free' && priceToPay.amount >= CURRENCY_UNIT[priceToPay.currency]) {
+		throw error(400, "You can't use free payment method on this order");
+	}
+
+	// Converted once here so the amount recorded and the amount asked of the provider
+	// cannot be computed from two different exchange rates.
+	const toPay = bookAmount(settlementCurrency(paymentMethod), priceToPay);
 
 	const paymentId = new ObjectId();
 	const expiresAt =
 		opts?.expiresAt !== undefined ? opts.expiresAt : paymentMethodExpiration(paymentMethod);
 
+	const isFreePayment = paymentMethod === 'free';
+	const paidAt = isFreePayment ? new Date() : undefined;
+
+	// Snapshot the chosen custom method so later config edits/removals don't change this order.
+	const customPaymentMethod =
+		paymentMethod === 'custom' && opts?.customPaymentMethodId
+			? (() => {
+					const chosen = runtimeConfig.customPaymentMethods.find(
+						(m) => m.id === opts.customPaymentMethodId
+					);
+					return {
+						id: opts.customPaymentMethodId,
+						label: chosen?.label ?? '',
+						instructions: chosen?.instructions ?? ''
+					};
+			  })()
+			: undefined;
+
 	const payment: OrderPayment = {
 		_id: paymentId,
-		status: 'pending',
+		status: isFreePayment ? 'paid' : 'pending',
+		...(paidAt && { paidAt }),
 		method: paymentMethod,
-		price: paymentPrice(paymentMethod, priceToPay),
-		currencySnapshot: {
-			main: {
-				price: {
-					amount: toCurrency(mainCurrency, priceToPay.amount, priceToPay.currency),
-					currency: mainCurrency
-				}
-			},
-			...(secondaryCurrency && {
-				secondary: {
-					price: {
-						amount: toCurrency(secondaryCurrency, priceToPay.amount, priceToPay.currency),
-						currency: secondaryCurrency
-					}
-				}
-			}),
-			...(accountingCurrency && {
-				accounting: {
-					price: {
-						amount: toCurrency(accountingCurrency, priceToPay.amount, priceToPay.currency),
-						currency: accountingCurrency
-					}
-				}
-			}),
-			priceReference: {
-				price: {
-					amount: toCurrency(priceReferenceCurrency, priceToPay.amount, priceToPay.currency),
-					currency: priceReferenceCurrency
-				}
-			}
-		},
+		price: toPay,
+		...(paymentMethod === 'point-of-sale' && opts?.posSubtype && { posSubtype: opts.posSubtype }),
+		...(opts?.externalPaymentId && { externalPaymentId: opts.externalPaymentId }),
+		...(customPaymentMethod && { customPaymentMethod }),
+		currencySnapshot: paymentPriceSnapshot(bookCurrencies, priceToPay),
 		...(expiresAt && { expiresAt }),
 		...(await generatePaymentInfo({
 			method: paymentMethod,
 			orderId: order._id,
 			orderNumber: order.number,
-			toPay: priceToPay,
+			toPay,
 			paymentId,
 			expiresAt: expiresAt ?? undefined
 		})),
@@ -2052,10 +2201,49 @@ export async function addOrderPayment(
 		{
 			$push: {
 				payments: payment
-			}
+			},
+			$set: { updatedAt: new Date() }
 		},
 		{ session: opts?.session }
 	);
+
+	await logAccountingEvent(
+		{
+			eventType: 'paymentCall',
+			before: null,
+			after: {
+				method: paymentMethod,
+				...(payment.customPaymentMethod && {
+					customPaymentMethod: {
+						id: payment.customPaymentMethod.id,
+						label: payment.customPaymentMethod.label
+					}
+				}),
+				paymentId: payment._id.toString(),
+				vat: orderVatAccountingSnapshot(order),
+				totalPrice: orderCurrencyAmounts(order, (entry) => entry.totalPrice),
+				...(order.discount && { discount: order.discount }),
+				...(order.currencySnapshot?.main?.discount && {
+					discountAmount: orderCurrencyAmounts(order, (entry) => entry.discount)
+				})
+			},
+			objectId: order._id.toString(),
+			objectType: 'order',
+			...(order.user?.userId && {
+				employee: { userId: order.user.userId, alias: order.user.userAlias }
+			})
+		},
+		opts?.session
+	);
+
+	// free payments creating as 'paid'
+	if (isFreePayment) {
+		order.payments.push(payment);
+		await onOrderPayment(order, payment, payment.price, {
+			providedSession: opts?.session,
+			firstPaidTransition: true
+		});
+	}
 
 	return payment;
 }
@@ -2076,26 +2264,54 @@ function addDiscountFreeProducts(
 	}
 }
 
-const subscriptionDuration: Duration = {
-	hour: { hours: 1 },
-	day: { days: 1 },
-	month: { months: 1 }
-}[runtimeConfig.subscriptionDuration] satisfies Duration;
+function getSubscriptionDuration(product: {
+	subscriptionDuration?: SubscriptionDuration;
+}): Duration {
+	const durations: Record<SubscriptionDuration, Duration> = {
+		hour: { hours: 1 },
+		day: { days: 1 },
+		week: { weeks: 1 },
+		month: { months: 1 },
+		year: { years: 1 }
+	};
+	return durations[resolveSubscriptionDuration(product)];
+}
+
+function pricingPhaseDuration(value: number, unit: SubscriptionDuration): Duration {
+	switch (unit) {
+		case 'hour':
+			return { hours: value };
+		case 'day':
+			return { days: value };
+		case 'week':
+			return { weeks: value };
+		case 'month':
+			return { months: value };
+		case 'year':
+			return { years: value };
+	}
+}
 
 async function applyOrderSubscriptionsDiscounts(order: Order, session: ClientSession) {
 	const subscriptionProducts = order.items.filter((item) => item.product.type === 'subscription');
 	const existingSubscriptions = await collections.paidSubscriptions
-		.find({
-			...userQuery(order.user),
-			productId: { $in: order.items.map((item) => item.product._id) }
-		})
+		.find(
+			{
+				...userQuery(order.user),
+				productId: { $in: order.items.map((item) => item.product._id) }
+			},
+			{ session }
+		)
 		.toArray();
 	const discounts = await collections.discounts
-		.find({
-			subscriptionIds: {
-				$in: subscriptionProducts.map((sub) => sub.product._id)
-			}
-		})
+		.find(
+			{
+				subscriptionIds: {
+					$in: subscriptionProducts.map((sub) => sub.product._id)
+				}
+			},
+			{ session }
+		)
 		.toArray();
 	for (const subscription of subscriptionProducts) {
 		const discountsForSubscription = discounts.filter((discount) =>
@@ -2109,39 +2325,123 @@ async function applyOrderSubscriptionsDiscounts(order: Order, session: ClientSes
 			for (const discount of discountsForSubscription) {
 				addDiscountFreeProducts(discount, updatedFreeProductsById);
 			}
+
+			// Advance through the snapshot when this subscription still has phases to consume
+			// AND was not cancelled. Cancellation burns the schedule: on re-activation, billing
+			// reverts to the product's normal cycle and the snapshot is cleared so the phases
+			// don't resume on future renewals. Legacy subs (no snapshot) fall through naturally.
+			const currentCursor = existing.pricingScheduleCursor ?? 0;
+			const activePhase = existing.cancelledAt
+				? undefined
+				: existing.pricingScheduleSnapshot?.phases[currentCursor];
+			const extension = activePhase
+				? pricingPhaseDuration(activePhase.value, activePhase.unit)
+				: getSubscriptionDuration(subscription.product);
+			const newPaidUntil = add(max([existing.paidUntil, new Date()]), extension);
+
+			const archivedNotifications = existing.notifications.map((notif) => ({
+				...notif,
+				forPaidUntil: existing.paidUntil
+			}));
+
+			// Optimistic filter on cursor: two racing renewals both read `currentCursor`, so we
+			// require the write-time cursor to still match what we read. If a concurrent renewal
+			// won, `modifiedCount === 0` and the assert below throws — the second payment gets
+			// surfaced as a failed renewal instead of silently corrupting the schedule state.
+			// Only applied to scheduled, non-cancelled subs: legacy subs have no cursor to gate
+			// on, and cancelled reactivations `$unset` the cursor below (no read-modify-write).
+			const guardCursor = !!existing.pricingScheduleSnapshot && !existing.cancelledAt;
 			const result = await collections.paidSubscriptions.updateOne(
-				{ _id: existing._id },
+				{
+					_id: existing._id,
+					...(guardCursor && { pricingScheduleCursor: currentCursor })
+				},
 				{
 					$set: {
-						paidUntil: add(max([existing.paidUntil, new Date()]), subscriptionDuration),
+						paidUntil: newPaidUntil,
 						updatedAt: new Date(),
 						notifications: [],
+						// Cursor advances on *every* schedule-carrying renewal (in-schedule or
+						// past-schedule) so `cursor - 1` overshoots `phases.length` for exhausted
+						// subs, at which point `currentFundingReminderSeconds` falls back to the
+						// product-level reminder as documented. Skip on legacy no-schedule subs
+						// (nothing to advance) and on cancelled reactivations (`$unset` below).
+						...(guardCursor && { pricingScheduleCursor: currentCursor + 1 }),
+						...(activePhase && {
+							[`pricingScheduleSnapshot.phases.${currentCursor}.status`]: 'paid',
+							[`pricingScheduleSnapshot.phases.${currentCursor}.orderId`]: order._id
+						}),
 						...(Object.keys(updatedFreeProductsById).length !== 0 && {
 							freeProductsById: updatedFreeProductsById
 						})
 					},
-					$unset: { cancelledAt: 1 }
+					...(archivedNotifications.length > 0 && {
+						$push: {
+							notificationHistory: { $each: archivedNotifications }
+						}
+					}),
+					$unset: {
+						cancelledAt: 1,
+						...(existing.cancelledAt &&
+							existing.pricingScheduleSnapshot && {
+								pricingScheduleSnapshot: 1,
+								pricingScheduleCursor: 1
+							})
+					}
 				},
 				{ session }
 			);
 			if (!result.modifiedCount) {
 				throw new Error('Failed to update subscription');
 			}
+
+			if (existing.user.email) {
+				await queueEmail(
+					existing.user.email,
+					'subscription.renewed',
+					{
+						subscriptionNumber: existing.number.toString(),
+						newExpirationDate: newPaidUntil.toLocaleString(order.locale || 'en', {
+							dateStyle: 'full',
+							timeStyle: 'short'
+						})
+					},
+					{ session }
+				);
+			}
 		} else {
 			const freeProductsById: PaidSubscription['freeProductsById'] = {};
 			for (const discount of discountsForSubscription) {
 				addDiscountFreeProducts(discount, freeProductsById);
 			}
+
+			// Fresh subscriber: if the product carries a schedule, snapshot it and bill phase 0.
+			// The cursor is set to 1 because phase 0 was just paid by this very order.
+			// Read the extension from the snapshot rather than the product config: the snapshot
+			// is expanded into unit cycles (a "3 months" phase becomes 3 monthly entries), so
+			// phase 0 always covers a single billing cycle.
+			const snapshot = buildPricingScheduleSnapshot(subscription.product);
+			const firstPhase = snapshot?.phases[0];
+			const extension = firstPhase
+				? pricingPhaseDuration(firstPhase.value, firstPhase.unit)
+				: getSubscriptionDuration(subscription.product);
+			// Phase 0 is paid by this very order; stamp it directly on the snapshot so a customer
+			// visiting the subscription can trace the first cycle back to the funding order.
+			if (snapshot) {
+				snapshot.phases[0] = { ...snapshot.phases[0], status: 'paid', orderId: order._id };
+			}
+
 			await collections.paidSubscriptions.insertOne(
 				{
 					_id: crypto.randomUUID(),
 					number: await generateSubscriptionNumber(),
 					user: order.user,
 					productId: subscription.product._id,
-					paidUntil: add(new Date(), subscriptionDuration),
+					paidUntil: add(new Date(), extension),
 					createdAt: new Date(),
 					updatedAt: new Date(),
 					notifications: [],
+					...(snapshot && { pricingScheduleSnapshot: snapshot, pricingScheduleCursor: 1 }),
 					...(Object.keys(freeProductsById).length !== 0 && { freeProductsById })
 				},
 				{ session }
@@ -2151,12 +2451,19 @@ async function applyOrderSubscriptionsDiscounts(order: Order, session: ClientSes
 }
 
 export async function updateAfterOrderPaid(order: Order, session: ClientSession) {
-	if (order.items.some((item) => item.product.type === 'subscription')) {
+	if (order.orderTabSlug) {
+		await handleOrderTabAfterPayment({ order, session });
+	}
+
+	if (order.items.some((item) => item.booking)) {
 		await collections.scheduleEvents.updateMany(
 			{ orderId: order._id },
 			{ $set: { status: 'confirmed' } },
 			{ session }
 		);
+	}
+
+	if (order.items.some((item) => item.product.type === 'subscription')) {
 		await applyOrderSubscriptionsDiscounts(order, session);
 	}
 
@@ -2345,15 +2652,34 @@ export async function updateAfterOrderPaid(order: Order, session: ClientSession)
 
 	// Update product stock in DB
 	for (const item of order.items.filter((item) => item.product.stock)) {
-		await collections.products.updateOne(
+		const productIdToDecrement = item.product.stockReference?.productId || item.product._id;
+
+		const result = await collections.products.findOneAndUpdate(
 			{
-				_id: item.product._id
+				_id: productIdToDecrement
 			},
 			{
 				$inc: { 'stock.total': -item.quantity, 'stock.available': -item.quantity },
 				$set: { updatedAt: new Date() }
 			},
-			{ session }
+			{ session, returnDocument: 'before' }
+		);
+
+		const beforeTotal = result.value?.stock?.total ?? null;
+
+		await logAccountingEvent(
+			{
+				eventType: 'stockDeduction',
+				before: { total: beforeTotal },
+				after: {
+					total: (beforeTotal ?? 0) - item.quantity,
+					quantityDeducted: item.quantity,
+					orderId: order._id.toString()
+				},
+				objectId: productIdToDecrement,
+				objectType: 'product'
+			},
+			session
 		);
 	}
 }
@@ -2362,29 +2688,46 @@ function compareBookingsAndThrow(
 	productName: string,
 	withOld: boolean
 ): (
-	a: {
-		start: Date;
-		end?: Date | null;
-	},
-	b: { start: Date; end?: Date | null }
+	a: { start: Date; end?: Date | null; bookedDates?: Date[] },
+	b: { start: Date; end?: Date | null; bookedDates?: Date[] }
 ) => number {
 	return (a, b) => {
-		if (
-			a.start.getTime() <= b.start.getTime() &&
-			(a.end?.getTime() ?? Infinity) > b.start.getTime()
-		) {
-			throw error(
-				400,
-				`Product ${productName} has overlapping bookings ${
-					!withOld ? 'in your order' : 'with an existing booking'
-				}`
-			);
-		}
+		const timeRangeOverlaps = (s1: number, e1: number, s2: number, e2: number) =>
+			s1 < e2 && e1 > s2;
 
-		if (
-			b.start.getTime() <= a.start.getTime() &&
-			(b.end?.getTime() ?? Infinity) > a.start.getTime()
-		) {
+		const datesOverlapRange = (dates: Date[], rangeStart: number, rangeEnd: number) =>
+			dates.some((d) => {
+				const dayStart = d.getTime();
+				const dayEnd = addDays(d, 1).getTime();
+				return timeRangeOverlaps(dayStart, dayEnd, rangeStart, rangeEnd);
+			});
+
+		const aDates = a.bookedDates;
+		const bDates = b.bookedDates;
+
+		const hasOverlap = (() => {
+			if (aDates?.length && bDates?.length) {
+				const aDayStarts = aDates.map((d) => d.getTime());
+				return bDates.some((d) => aDayStarts.includes(d.getTime()));
+			}
+
+			if (aDates?.length) {
+				return datesOverlapRange(aDates, b.start.getTime(), b.end?.getTime() ?? Infinity);
+			}
+
+			if (bDates?.length) {
+				return datesOverlapRange(bDates, a.start.getTime(), a.end?.getTime() ?? Infinity);
+			}
+
+			return timeRangeOverlaps(
+				a.start.getTime(),
+				a.end?.getTime() ?? Infinity,
+				b.start.getTime(),
+				b.end?.getTime() ?? Infinity
+			);
+		})();
+
+		if (hasOverlap) {
 			throw error(
 				400,
 				`Product ${productName} has overlapping bookings ${
@@ -2397,60 +2740,19 @@ function compareBookingsAndThrow(
 	};
 }
 
-async function swissBitcoinPayCreateInvoice(params: {
-	label: string;
-	orderId: string;
-	toPay: Price;
-	expiresAt?: Date;
-}): Promise<{
-	payment_address: string;
-	invoiceId: string;
-}> {
-	const accountingNote = `Order #${params.orderId}`;
-	const device = runtimeConfig.brandName;
-	try {
-		const checkout = await sbpCreateCheckout({
-			title: params.label,
-			description: accountingNote,
-			amount: params.toPay.amount,
-			unit: params.toPay.currency === 'SAT' ? 'sat' : params.toPay.currency,
-			extra: {
-				customDevice: device
-			},
-			...(params.expiresAt === undefined
-				? {}
-				: { delay: differenceInMinutes(params.expiresAt, new Date()) })
-		});
-		const payment_address = checkout.pr;
-		const invoiceId = checkout.id;
-		return { payment_address, invoiceId };
-	} catch (err) {
-		throw error(402, `Failed to create Swiss Bitcoin Pay Invoice: ${err}`);
-	}
-}
-
-async function btcpayServerCreateInvoice(params: {
-	label: string;
-	amountInSats: number;
-	expiresAt?: Date;
-}): Promise<{
-	payment_address: string;
-	invoiceId: string;
-}> {
-	try {
-		const invoice = await btcpayCreateLnInvoice({
-			amount: `${params.amountInSats * 1000}`,
-			description: params.label,
-			...(params.expiresAt === undefined
-				? {}
-				: {
-						expiry: differenceInSeconds(params.expiresAt, new Date())
-				  })
-		});
-		const payment_address = invoice.BOLT11;
-		const invoiceId = invoice.id;
-		return { payment_address, invoiceId };
-	} catch (err) {
-		throw error(402, `Failed to create BTCPay Server Invoice: ${err}`);
-	}
+export async function enrichWithOrderNumbers(
+	events: ScheduleEventBooked[]
+): Promise<BookingSummary[]> {
+	const orderIds = [...new Set(events.map((e) => e.orderId))];
+	const orders = orderIds.length
+		? await collections.orders
+				.find({ _id: { $in: orderIds } })
+				.project<Pick<Order, '_id' | 'number'>>({ _id: 1, number: 1 })
+				.toArray()
+		: [];
+	const orderMap = new Map(orders.map((o) => [o._id, o.number]));
+	return events.map((e) => ({
+		...pojo(e),
+		orderNumber: orderMap.get(e.orderId)
+	}));
 }

@@ -1,15 +1,27 @@
 import { collections, withTransaction } from '$lib/server/database';
 import { generatePicture } from '$lib/server/picture';
+import {
+	getProductsWithStock,
+	validateStockReference,
+	cleanVariationLabels,
+	cleanVariationFamilies
+} from '$lib/server/product';
 import type { Actions } from './$types';
 import { error, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
 import { ObjectId } from 'mongodb';
-import { ORIGIN, S3_BUCKET } from '$env/static/private';
+import { ORIGIN } from '$lib/server/env-config';
+import { isPaidOrderWebhookEnabled } from '$lib/server/order-paid-webhook';
 import { runtimeConfig } from '$lib/server/runtime-config';
 import type { Product } from '$lib/types/Product';
 import { Kind } from 'nostr-tools';
-import { parsePriceAmount } from '$lib/types/Currency';
-import { s3ProductPrefix, s3client } from '$lib/server/s3';
+import {
+	FRACTION_DIGITS_PER_CURRENCY,
+	computePriceForStorage,
+	parsePriceAmount
+} from '$lib/types/Currency';
+import { hasMoreDecimalsThanCurrency } from '$lib/utils/currency-validation';
+import { s3ProductPrefix, getS3Client } from '$lib/server/s3';
 import type { JsonObject } from 'type-fest';
 import { set } from '$lib/utils/set';
 import { productBaseSchema } from '../product-schema';
@@ -18,17 +30,20 @@ import { CopyObjectCommand, DeleteObjectsCommand } from '@aws-sdk/client-s3';
 import type { Tag } from '$lib/types/Tag';
 import { adminPrefix } from '$lib/server/admin';
 import { pojo } from '$lib/server/pojo';
+import { withWebhookSecretForEditors } from '$lib/server/paid-order-webhook-secret';
 import { zodSlug } from '$lib/server/zod';
 import { isUniqueConstraintError } from '$lib/server/utils/isUniqueConstraintError';
 import { defaultSchedule, productToScheduleId } from '$lib/types/Schedule';
+import { logProductCreationEvents } from '$lib/server/accounting-log';
+import type { DigitalFile } from '$lib/types/DigitalFile';
 
-export const load = async ({ url }) => {
+export const load = async ({ url, locals }) => {
 	const productId = url.searchParams.get('duplicate_from');
-
 	const tags = await collections.tags
 		.find({})
 		.project<Pick<Tag, '_id' | 'name'>>({ _id: 1, name: 1 })
 		.toArray();
+	const productsWithStock = await getProductsWithStock();
 	if (productId) {
 		const product = await collections.products.findOne({ _id: productId });
 
@@ -38,28 +53,32 @@ export const load = async ({ url }) => {
 				.sort({ createdAt: 1 })
 				.toArray();
 
+			// Projected, never raw: `secret` is the whole credential the download endpoint accepts.
 			const digitalFiles = await collections.digitalFiles
 				.find({ productId: productId })
+				.project<Pick<DigitalFile, '_id' | 'name'>>({ name: 1 })
 				.sort({ createdAt: 1 })
 				.toArray();
 
 			return {
-				product: pojo(product),
+				product: pojo(withWebhookSecretForEditors(product, locals.user?.role)),
 				productId,
 				pictures,
 				digitalFiles,
 				tags,
+				productsWithStock,
 				currency: runtimeConfig.priceReferenceCurrency
 			};
 		}
 	}
 	return {
-		tags
+		tags,
+		productsWithStock
 	};
 };
 
 export const actions: Actions = {
-	add: async ({ request }) => {
+	add: async ({ request, locals }) => {
 		const formData = await request.formData();
 		const json: JsonObject = {};
 
@@ -86,9 +105,26 @@ export const actions: Actions = {
 			throw error(409, 'Product with same slug already exists');
 		}
 
+		if (parsed.paidOrderWebhook && !isPaidOrderWebhookEnabled()) {
+			throw error(403, 'Paid-order webhook feature is disabled');
+		}
+
 		const priceAmount = parsed.free
 			? 0
 			: parsePriceAmount(parsed.priceAmount, parsed.priceCurrency);
+
+		// Re-check decimal mismatch server-side (direct API calls bypass the form).
+		if (!parsed.free && parsed.priceAmountVatIncluded) {
+			const ttc = parsePriceAmount(parsed.priceAmountVatIncluded, parsed.priceCurrency);
+			if (hasMoreDecimalsThanCurrency(ttc, parsed.priceCurrency)) {
+				throw error(
+					400,
+					`${parsed.priceCurrency} currency has ${
+						FRACTION_DIGITS_PER_CURRENCY[parsed.priceCurrency]
+					} decimal. Price (VAT included) cannot have more.`
+				);
+			}
+		}
 
 		if (parsed.type !== 'resource') {
 			delete parsed.availableDate;
@@ -109,32 +145,26 @@ export const actions: Actions = {
 		if (!parsed.free && !parsed.payWhatYouWant && parsed.priceAmount === '0') {
 			parsed.free = true;
 		}
-		const cleanedVariationLabels: {
-			names: Record<string, string>;
-			values: Record<string, Record<string, string>>;
-		} = {
-			names: {},
-			values: {}
-		};
-		for (const key in parsed.variationLabels?.names) {
-			const nameValue = parsed.variationLabels.names[key];
+		const validVariations = variationsParsedPrice.filter(
+			(variation) => variation.name && variation.value
+		);
+		const cleanedVariationLabels = cleanVariationLabels(parsed.variationLabels);
 
-			if (nameValue.trim() !== '') {
-				cleanedVariationLabels.names[key] = nameValue;
+		// Validate stock reference if provided
+		if (parsed.stockReferenceProductId) {
+			const validation = await validateStockReference(parsed.slug, parsed.stockReferenceProductId);
+
+			if (!validation.valid) {
+				console.warn(
+					`Stock reference validation failed: ` +
+						`product=${parsed.slug}, ` +
+						`reference=${parsed.stockReferenceProductId}, ` +
+						`reason=${validation.error}`
+				);
+				throw error(400, validation.error || 'Invalid stock reference');
 			}
 		}
-		for (const key in parsed.variationLabels?.values) {
-			const valueEntries = parsed.variationLabels.values[key];
-			cleanedVariationLabels.values[key] = {};
-			for (const valueKey in valueEntries) {
-				if (valueEntries[valueKey].trim() !== '') {
-					cleanedVariationLabels.values[key][valueKey] = valueEntries[valueKey];
-				}
-			}
-			if (Object.keys(cleanedVariationLabels.values[key]).length === 0) {
-				delete cleanedVariationLabels.values[key];
-			}
-		}
+
 		await generatePicture(parsed.pictureIds[0], {
 			productId: parsed.slug,
 			cb: async (session) => {
@@ -149,10 +179,7 @@ export const actions: Actions = {
 							shortDescription: parsed.shortDescription.replaceAll('\r', ''),
 							name: parsed.name,
 							isTicket: parsed.isTicket,
-							price: {
-								currency: parsed.priceCurrency,
-								amount: priceAmount
-							},
+							price: computePriceForStorage(priceAmount, parsed.priceCurrency),
 							hideDiscountExpiration: parsed.hideDiscountExpiration,
 							type: parsed.type,
 							availableDate: parsed.availableDate || undefined,
@@ -173,15 +200,20 @@ export const actions: Actions = {
 										currency: parsed.priceCurrency
 									}
 								}),
-							standalone: parsed.payWhatYouWant || parsed.standalone,
+							standalone: parsed.payWhatYouWant || parsed.hasVariations || parsed.standalone,
 							free: parsed.free,
-							bookingSpec: parsed.bookingSpec,
+							...(parsed.bookingSpec && { bookingSpec: parsed.bookingSpec }),
 							displayShortDescription: parsed.displayShortDescription,
 							...(parsed.deliveryFees && { deliveryFees: parsed.deliveryFees }),
 							applyDeliveryFeesOnlyOnce: parsed.applyDeliveryFeesOnlyOnce,
 							requireSpecificDeliveryFee: parsed.requireSpecificDeliveryFee,
 							...(parsed.stock !== undefined && {
 								stock: { total: parsed.stock, available: parsed.stock, reserved: 0 }
+							}),
+							...(parsed.stockReferenceProductId && {
+								stockReference: {
+									productId: parsed.stockReferenceProductId
+								}
 							}),
 							...(parsed.depositPercentage !== undefined && {
 								deposit: {
@@ -195,6 +227,7 @@ export const actions: Actions = {
 							...(parsed.restrictPaymentMethods && {
 								paymentMethods: parsed.paymentMethods ?? []
 							}),
+							...(parsed.paidOrderWebhook && { paidOrderWebhook: parsed.paidOrderWebhook }),
 							actionSettings: {
 								eShop: {
 									visible: parsed.eshopVisible,
@@ -217,19 +250,30 @@ export const actions: Actions = {
 							externalResources: parsed.externalResources?.filter(
 								(externalResourceLink) => externalResourceLink.label && externalResourceLink.href
 							),
-							...(parsed.standalone && { hasVariations: parsed.hasVariations }),
-							...(parsed.standalone &&
-								parsed.hasVariations && {
-									variations: variationsParsedPrice.filter(
-										(variation) => variation.name && variation.value
-									)
-								}),
-							...(parsed.standalone &&
-								parsed.hasVariations &&
-								parsed.variationLabels && {
+							hasVariations: parsed.hasVariations,
+							...(validVariations.length > 0 && {
+								variations: validVariations,
+								variationFamilies: cleanVariationFamilies(
+									parsed.variationFamilies,
+									validVariations
+								),
+								variationUrlPolicy: parsed.variationUrlPolicy
+							}),
+							...(parsed.variationLabels &&
+								Object.keys(cleanedVariationLabels.names).length > 0 && {
 									variationLabels: cleanedVariationLabels
 								}),
 							...(parsed.vatProfileId && { vatProfileId: new ObjectId(parsed.vatProfileId) }),
+							...(parsed.subscriptionDuration && {
+								subscriptionDuration: parsed.subscriptionDuration
+							}),
+							...(typeof parsed.subscriptionReminderSeconds === 'number' && {
+								subscriptionReminderSeconds: parsed.subscriptionReminderSeconds
+							}),
+							...(parsed.type === 'subscription' &&
+								parsed.pricingSchedule.length > 0 && {
+									pricingSchedule: parsed.pricingSchedule
+								}),
 							hasSellDisclaimer: parsed.hasSellDisclaimer,
 							...(parsed.hasSellDisclaimer &&
 								parsed.sellDisclaimerTitle &&
@@ -280,10 +324,19 @@ export const actions: Actions = {
 
 		onProductCreated({ _id: parsed.slug, name: parsed.name });
 
+		await logProductCreationEvents(
+			parsed.slug,
+			priceAmount,
+			parsed.priceCurrency,
+			parsed.vatProfileId,
+			parsed.stock,
+			locals
+		);
+
 		throw redirect(303, `${adminPrefix()}/product/${parsed.slug}`);
 	},
 
-	duplicate: async ({ request }) => {
+	duplicate: async ({ request, locals }) => {
 		const formData = await request.formData();
 		const json: JsonObject = {};
 
@@ -318,6 +371,10 @@ export const actions: Actions = {
 			throw error(409, 'Product with same slug already exists');
 		}
 
+		if (parsed.paidOrderWebhook && !isPaidOrderWebhookEnabled()) {
+			throw error(403, 'Paid-order webhook feature is disabled');
+		}
+
 		if (!parsed.availableDate) {
 			parsed.preorder = false;
 		}
@@ -336,32 +393,11 @@ export const actions: Actions = {
 			...variation,
 			price: Math.max(parsePriceAmount(variation.price, parsed.priceCurrency), 0)
 		}));
-		const cleanedVariationLabels: {
-			names: Record<string, string>;
-			values: Record<string, Record<string, string>>;
-		} = {
-			names: {},
-			values: {}
-		};
-		for (const key in parsed.variationLabels?.names) {
-			const nameValue = parsed.variationLabels.names[key];
+		const validVariations = variationsParsedPrice.filter(
+			(variation) => variation.name && variation.value
+		);
+		const cleanedVariationLabels = cleanVariationLabels(parsed.variationLabels);
 
-			if (nameValue.trim() !== '') {
-				cleanedVariationLabels.names[key] = nameValue;
-			}
-		}
-		for (const key in parsed.variationLabels?.values) {
-			const valueEntries = parsed.variationLabels.values[key];
-			cleanedVariationLabels.values[key] = {};
-			for (const valueKey in valueEntries) {
-				if (valueEntries[valueKey].trim() !== '') {
-					cleanedVariationLabels.values[key][valueKey] = valueEntries[valueKey];
-				}
-			}
-			if (Object.keys(cleanedVariationLabels.values[key]).length === 0) {
-				delete cleanedVariationLabels.values[key];
-			}
-		}
 		await withTransaction(async (session) => {
 			await collections.products.insertOne(
 				{
@@ -374,14 +410,11 @@ export const actions: Actions = {
 					shortDescription: parsed.shortDescription.replaceAll('\r', ''),
 					name: parsed.name,
 					isTicket: parsed.isTicket,
-					price: {
-						currency: parsed.priceCurrency,
-						amount: parseFloat(parsed.priceAmount)
-					},
+					price: computePriceForStorage(parseFloat(parsed.priceAmount), parsed.priceCurrency),
 					type: product.type,
 					availableDate: parsed.availableDate || undefined,
 					preorder: parsed.preorder,
-					bookingSpec: parsed.bookingSpec,
+					...(parsed.bookingSpec && { bookingSpec: parsed.bookingSpec }),
 					shipping: parsed.shipping,
 					payWhatYouWant: parsed.payWhatYouWant,
 					...(parsed.payWhatYouWant && {
@@ -397,7 +430,7 @@ export const actions: Actions = {
 								currency: parsed.priceCurrency
 							}
 						}),
-					standalone: parsed.standalone,
+					standalone: parsed.payWhatYouWant || parsed.hasVariations || parsed.standalone,
 					free: parsed.free,
 					...(parsed.stock !== undefined && {
 						stock: { total: parsed.stock, available: parsed.stock, reserved: 0 }
@@ -432,19 +465,18 @@ export const actions: Actions = {
 					...(parsed.restrictPaymentMethods && {
 						paymentMethods: parsed.paymentMethods ?? []
 					}),
+					...(parsed.paidOrderWebhook && { paidOrderWebhook: parsed.paidOrderWebhook }),
 					tagIds: product.tagIds,
 					cta: product.cta,
 					externalResources: product.externalResources,
-					...(parsed.standalone && { hasVariations: parsed.hasVariations }),
-					...(parsed.standalone &&
-						parsed.hasVariations && {
-							variations: variationsParsedPrice.filter(
-								(variation) => variation.name && variation.value
-							)
-						}),
-					...(parsed.standalone &&
-						parsed.hasVariations &&
-						parsed.variationLabels && {
+					hasVariations: parsed.hasVariations,
+					...(validVariations.length > 0 && {
+						variations: validVariations,
+						variationFamilies: cleanVariationFamilies(parsed.variationFamilies, validVariations),
+						variationUrlPolicy: parsed.variationUrlPolicy
+					}),
+					...(parsed.variationLabels &&
+						Object.keys(cleanedVariationLabels.names).length > 0 && {
 							variationLabels: cleanedVariationLabels
 						}),
 					hasSellDisclaimer: parsed.hasSellDisclaimer,
@@ -457,6 +489,16 @@ export const actions: Actions = {
 							}
 						}),
 					...(parsed.vatProfileId && { vatProfileId: new ObjectId(parsed.vatProfileId) }),
+					...(parsed.subscriptionDuration && {
+						subscriptionDuration: parsed.subscriptionDuration
+					}),
+					...(typeof parsed.subscriptionReminderSeconds === 'number' && {
+						subscriptionReminderSeconds: parsed.subscriptionReminderSeconds
+					}),
+					...(product.type === 'subscription' &&
+						parsed.pricingSchedule.length > 0 && {
+							pricingSchedule: parsed.pricingSchedule
+						}),
 					hideFromSEO: parsed.hideFromSEO,
 					translations: product.translations
 				},
@@ -511,10 +553,10 @@ export const actions: Actions = {
 				};
 
 				insertedS3Keys.push(pictureToInsert.storage.original.key);
-				await s3client.send(
+				await getS3Client().send(
 					new CopyObjectCommand({
-						Bucket: S3_BUCKET,
-						CopySource: `/${S3_BUCKET}/${picture.storage.original.key}`,
+						Bucket: runtimeConfig.s3.bucket,
+						CopySource: `/${runtimeConfig.s3.bucket}/${picture.storage.original.key}`,
 						Key: pictureToInsert.storage.original.key
 					})
 				);
@@ -522,10 +564,10 @@ export const actions: Actions = {
 				let formatIndex = 0;
 				for (const format of picture.storage.formats) {
 					insertedS3Keys.push(format.key);
-					await s3client.send(
+					await getS3Client().send(
 						new CopyObjectCommand({
-							Bucket: S3_BUCKET,
-							CopySource: `/${S3_BUCKET}/${format.key}`,
+							Bucket: runtimeConfig.s3.bucket,
+							CopySource: `/${runtimeConfig.s3.bucket}/${format.key}`,
 							Key: pictureToInsert.storage.formats[formatIndex++].key
 						})
 					);
@@ -548,10 +590,10 @@ export const actions: Actions = {
 				};
 
 				insertedS3Keys.push(digitalFileToInsert.storage.key);
-				await s3client.send(
+				await getS3Client().send(
 					new CopyObjectCommand({
-						Bucket: S3_BUCKET,
-						CopySource: `/${S3_BUCKET}/${file.storage.key}`,
+						Bucket: runtimeConfig.s3.bucket,
+						CopySource: `/${runtimeConfig.s3.bucket}/${file.storage.key}`,
 						Key: digitalFileToInsert.storage.key
 					})
 				);
@@ -559,10 +601,10 @@ export const actions: Actions = {
 				await collections.digitalFiles.insertOne(digitalFileToInsert, { session });
 			}
 		}).catch((err) => {
-			s3client
+			getS3Client()
 				.send(
 					new DeleteObjectsCommand({
-						Bucket: S3_BUCKET,
+						Bucket: runtimeConfig.s3.bucket,
 						Delete: {
 							Objects: insertedS3Keys.map((key) => ({ Key: key }))
 						}
@@ -573,6 +615,15 @@ export const actions: Actions = {
 		});
 
 		onProductCreated({ _id: parsed.slug, name: parsed.name });
+
+		await logProductCreationEvents(
+			parsed.slug,
+			parseFloat(parsed.priceAmount),
+			parsed.priceCurrency,
+			parsed.vatProfileId,
+			parsed.stock,
+			locals
+		);
 
 		throw redirect(303, `${adminPrefix()}/product/${parsed.slug}`);
 	}

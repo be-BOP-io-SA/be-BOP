@@ -1,4 +1,4 @@
-import { ORIGIN } from '$env/static/private';
+import { ORIGIN } from '$lib/server/env-config';
 import { adminPrefix } from '$lib/server/admin.js';
 import { getCartFromDb } from '$lib/server/cart.js';
 import { cmsFromContent } from '$lib/server/cms.js';
@@ -6,7 +6,7 @@ import { collections } from '$lib/server/database';
 import { picturesForProducts } from '$lib/server/picture.js';
 import { pojo } from '$lib/server/pojo.js';
 import { runtimeConfig } from '$lib/server/runtime-config';
-import { freeProductsForUser } from '$lib/server/subscriptions';
+import { freeProductsForUser, resolveSubscriptionDuration } from '$lib/server/subscriptions';
 import type { DigitalFile } from '$lib/types/DigitalFile';
 import { userQuery } from '$lib/server/user.js';
 import { userIdentifier } from '$lib/server/user.js';
@@ -15,24 +15,45 @@ import type { Product } from '$lib/types/Product';
 import { UrlDependency } from '$lib/types/UrlDependency';
 import type { VatProfile } from '$lib/types/VatProfile.js';
 import { groupBy } from '$lib/utils/group-by';
+import { mergeLocalizedById } from '$lib/utils/mergeLocalizedById';
 import { error, redirect } from '@sveltejs/kit';
 import type { PickDeep, SetRequired } from 'type-fest';
-import { UserIdentifier } from '$lib/types/UserIdentifier';
-import { Cart } from '$lib/types/Cart';
+import type { UserIdentifier } from '$lib/types/UserIdentifier';
+import type { Cart } from '$lib/types/Cart';
 import { computeDeliveryFees, computePriceInfo } from '$lib/cart';
 import { UNDERLYING_CURRENCY } from '$lib/types/Currency';
 import { isAlpha2CountryCode } from '$lib/types/Country';
+import {
+	collectUserAddresses,
+	getActivePercentageDiscounts,
+	isAuthenticated,
+	selectBestDiscount,
+	webChannelForUser
+} from '$lib/server/discount';
 
+/**
+ * Per-entry merge of a per-language link override with the main config. The translation page
+ * pads the saved array to match the main length, with `{ label: '', href: '' }` placeholders
+ * for rows the translator left blank — this helper falls back to the corresponding main entry
+ * for any such placeholder, so partial translations don't blank out untranslated links.
+ */
 async function getCartAndRemoveSomeItems(userIdentifier: UserIdentifier): Promise<Cart> {
 	const cartInDb = await getCartFromDb({ user: userIdentifier });
+
+	const now = new Date();
+
 	const itemsAfterRemoval = cartInDb.items.filter((item) => {
-		if (item.booking && item.booking.start < new Date()) {
-			// Booking starts in the past, remove from cart.
-			return false;
+		if (!item.booking) {
+			return true;
 		}
-		return true;
+		// Future bookings stay. Past bookings (start in the past) only stay while their window
+		// has not ended yet — covers same-day single-slot bookings and multi-day ranges that
+		// include today. The previous version used an is24h === durationMs check that silently
+		// dropped any multi-day booking starting today.
+		return item.booking.start >= now || item.booking.end > now;
 	});
-	if (itemsAfterRemoval !== cartInDb.items) {
+
+	if (itemsAfterRemoval.length !== cartInDb.items.length) {
 		await collections.carts.updateOne(
 			{ _id: cartInDb._id },
 			{ $set: { items: itemsAfterRemoval } }
@@ -97,6 +118,7 @@ export async function load(params) {
 							| 'name'
 							| 'price'
 							| 'shortDescription'
+							| 'tagIds'
 							| 'type'
 							| 'availableDate'
 							| 'shipping'
@@ -105,14 +127,18 @@ export async function load(params) {
 							| 'applyDeliveryFeesOnlyOnce'
 							| 'requireSpecificDeliveryFee'
 							| 'payWhatYouWant'
+							| 'free'
 							| 'standalone'
 							| 'maxQuantityPerOrder'
 							| 'stock'
+							| 'stockReference'
 							| 'isTicket'
 							| 'vatProfileId'
 							| 'paymentMethods'
 							| 'variationLabels'
+							| 'variationFamilies'
 							| 'bookingSpec.slotMinutes'
+							| 'subscriptionDuration'
 						>
 					>({
 						_id: 1,
@@ -121,6 +147,7 @@ export async function load(params) {
 						shortDescription: {
 							$ifNull: [`$translations.${locals.language}.shortDescription`, '$shortDescription']
 						},
+						tagIds: 1,
 						type: 1,
 						shipping: 1,
 						availableDate: 1,
@@ -129,16 +156,20 @@ export async function load(params) {
 						applyDeliveryFeesOnlyOnce: 1,
 						requireSpecificDeliveryFee: 1,
 						payWhatYouWant: 1,
+						free: 1,
 						standalone: 1,
 						maxQuantityPerOrder: 1,
 						stock: 1,
+						stockReference: 1,
 						vatProfileId: 1,
 						paymentMethods: 1,
 						'bookingSpec.slotMinutes': 1,
 						isTicket: 1,
+						subscriptionDuration: 1,
 						variationLabels: {
 							$ifNull: [`$translations.${locals.language}.variationLabels`, '$variationLabels']
-						}
+						},
+						variationFamilies: 1
 					})
 					.map((p) =>
 						runtimeConfig.deliveryFees.mode !== 'perItem' ? { ...p, deliveryFees: undefined } : p
@@ -164,79 +195,41 @@ export async function load(params) {
 			: []
 	]);
 
-	const discounts = paidSubs.length
-		? await collections.discounts
-				.aggregate<{
-					_id: Product['_id'] | null;
-					discountPercent: number;
-				}>([
-					{
-						$match: {
-							$or: [
-								{ wholeCatalog: true },
-								{ productIds: { $in: cart.items.map((p) => p.productId) } }
-							],
-							subscriptionIds: { $in: paidSubs.map((sub) => sub.productId) },
-							beginsAt: {
-								$lt: new Date()
-							},
-							mode: 'percentage',
-							$and: [
-								{
-									$or: [
-										{
-											endsAt: { $gt: new Date() }
-										},
-										{
-											endsAt: null
-										}
-									]
-								}
-							]
-						}
-					},
-					{
-						$sort: {
-							percentage: -1
-						}
-					},
-					{
-						$project: {
-							productIds: 1,
-							percentage: 1,
-							_id: 0
-						}
-					},
-					{
-						$unwind: {
-							path: '$productIds',
-							preserveNullAndEmptyArrays: true
-						}
-					},
-					{
-						$group: {
-							_id: { $ifNull: ['$productIds', null] },
-							discountPercent: { $first: '$percentage' }
-						}
-					}
-				])
-				.toArray()
-		: [];
-
 	const productById = new Map(products.map((p) => [p._id, p]));
 	const productPicturesById = new Map(productPictures.map((p) => [p.productId, p]));
 	const digitalFilesByProductId = groupBy(digitalFiles, (df) => df.productId);
-	const wholeDiscount = discounts.find((d) => d._id === null)?.discountPercent;
-	const discountByProductId = new Map(
-		discounts
-			.filter((d) => d._id !== null)
-			.map((d) => [
-				d._id,
-				wholeDiscount !== undefined && wholeDiscount > d.discountPercent
-					? wholeDiscount
-					: d.discountPercent
-			])
-	);
+
+	// Pick the best applicable auto discount based on current cart conditions
+	const activeDiscounts = cart.items.length ? await getActivePercentageDiscounts() : [];
+	const bestAutoDiscount = activeDiscounts.length
+		? selectBestDiscount(
+				activeDiscounts,
+				cart.items
+					.map((item) => {
+						const p = productById.get(item.productId);
+						return p
+							? {
+									product: p,
+									quantity: item.quantity,
+									...(item.customPrice && { customPrice: item.customPrice })
+							  }
+							: undefined;
+					})
+					.filter((x) => x !== undefined),
+				{
+					userSubscriptionIds: paidSubs.map((s) => s.productId),
+					promoCode: cart.promoCode,
+					channel: webChannelForUser(params.locals.user?.hasPosOptions),
+					userContactAddresses: collectUserAddresses(user),
+					cartItems: cart.items.map((item) => ({
+						productId: item.productId,
+						quantity: item.quantity,
+						tagIds: productById.get(item.productId)?.tagIds
+					})),
+					isLoggedIn: isAuthenticated(user)
+				}
+		  )
+		: null;
 
 	const cartItems = cart.items
 		.map((item) => {
@@ -250,7 +243,12 @@ export async function load(params) {
 
 			return {
 				_id: item._id,
-				product: pojo(productDoc),
+				product: {
+					...pojo(productDoc),
+					...(productDoc.type === 'subscription' && {
+						subscriptionDuration: resolveSubscriptionDuration(productDoc)
+					})
+				},
 				picture: productPictureDoc,
 				booking: item.booking,
 				digitalFilesCount: digitalFilesDoc?.length ?? 0,
@@ -265,7 +263,13 @@ export async function load(params) {
 								updatedAt: item.internalNote?.updatedAt
 						  }
 						: undefined,
-				discountPercentage: discountByProductId.get(item.productId) ?? wholeDiscount
+				// Manual discount (set on cart by POS staff) overrides automatic discount
+				discountPercentage:
+					item.discountPercentage ?? bestAutoDiscount?.discountByProduct.get(item.productId),
+				discountJustification:
+					item.discountJustification && params.locals.user?.hasPosOptions
+						? item.discountJustification
+						: undefined
 			};
 		})
 		.filter((x) => x !== undefined);
@@ -288,6 +292,8 @@ export async function load(params) {
 			amount: deliveryFees || 0,
 			currency: UNDERLYING_CURRENCY
 		},
+		deliveryFeesVatProfileId: runtimeConfig.deliveryFees.vatProfileId,
+		deliveryFeesVatIncluded: runtimeConfig.deliveryFees.vatIncludedReference,
 		freeProductUnits: cartFreeProductUnits,
 		userCountry: locals.countryCode,
 		vatExempted: runtimeConfig.vatExempted,
@@ -345,6 +351,7 @@ export async function load(params) {
 		logoPictureDark,
 		logo: runtimeConfig.logo,
 		footerLogoId: runtimeConfig.footerLogoId,
+		ticketLogoId: runtimeConfig.ticketLogoId,
 		footerPicture,
 		usersDarkDefaultTheme: runtimeConfig.usersDarkDefaultTheme,
 		employeesDarkefaulTheme: runtimeConfig.employeesDarkDefaultTheme,
@@ -355,15 +362,20 @@ export async function load(params) {
 		viewportContentWidth: runtimeConfig.viewportContentWidth,
 		viewportFor: runtimeConfig.viewportFor,
 		links: {
-			footer:
-				runtimeConfig[`translations.${locals.language}.config`]?.footerLinks ??
+			// Resolve each localized nav array by stable link id (reorder/insert/delete safe, with
+			// per-field fallback to the main config). See $lib/utils/mergeLocalizedById.
+			footer: mergeLocalizedById(
 				runtimeConfig.footerLinks,
-			navbar:
-				runtimeConfig[`translations.${locals.language}.config`]?.navbarLinks ??
+				runtimeConfig[`translations.${locals.language}.config`]?.footerLinks
+			),
+			navbar: mergeLocalizedById(
 				runtimeConfig.navbarLinks,
-			topbar:
-				runtimeConfig[`translations.${locals.language}.config`]?.topbarLinks ??
+				runtimeConfig[`translations.${locals.language}.config`]?.navbarLinks
+			),
+			topbar: mergeLocalizedById(
 				runtimeConfig.topbarLinks,
+				runtimeConfig[`translations.${locals.language}.config`]?.topbarLinks
+			),
 			socialNetworkIcons: runtimeConfig.socialNetworkIcons
 		},
 		visitorDarkLightMode: runtimeConfig.visitorDarkLightMode,
@@ -375,7 +387,8 @@ export async function load(params) {
 		cart: {
 			items: cartItems,
 			freeProductUnits: cartFreeProductUnits,
-			priceInfo: cartPriceInfo
+			priceInfo: cartPriceInfo,
+			promoCode: cart.promoCode
 		},
 		confirmationBlocksThresholds: runtimeConfig.confirmationBlocksThresholds,
 		cartMaxSeparateItems: runtimeConfig.cartMaxSeparateItems,
@@ -383,13 +396,19 @@ export async function load(params) {
 		disableLanguageSelector: runtimeConfig.disableLanguageSelector,
 		hideCartInToolbar: runtimeConfig.hideCartInToolbar,
 		hideCmsZonesOnMobile: runtimeConfig.hideCmsZonesOnMobile,
+		displayFullWidthHeader: runtimeConfig.displayFullWidthHeader,
+		displayFullWidthNavbar: runtimeConfig.displayFullWidthNavbar,
+		displayFullWidthFooter: runtimeConfig.displayFullWidthFooter,
+		displayFullWidthProductPages: runtimeConfig.displayFullWidthProductPages,
+		displayFullWidthCmsPages: runtimeConfig.displayFullWidthCmsPages,
+		mergeMobileMenus: runtimeConfig.mergeMobileMenus,
 		hideThemeSelectorInToolbar: runtimeConfig.hideThemeSelectorInToolbar,
 		notResponsive: runtimeConfig.viewportFor === 'no-one' ? true : false,
 		cartPreviewInteractive: runtimeConfig.cartPreviewInteractive,
 		removePopinProductPrice: runtimeConfig.removePopinProductPrice,
 		...(cmsAgewall && {
 			cmsAgewall,
-			cmsAgewallData: cmsFromContent({ desktopContent: cmsAgewall.content }, locals)
+			cmsAgewallData: await cmsFromContent({ desktopContent: cmsAgewall.content }, locals)
 		}),
 		sessionAcceptAgeLimitation: locals.acceptAgeLimitation
 	};

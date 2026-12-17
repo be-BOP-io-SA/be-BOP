@@ -3,12 +3,13 @@ import {
 	ObjectId,
 	type ChangeStreamDocument,
 	Timestamp,
-	MongoServerError,
-	ChangeStream
+	ChangeStream,
+	type ClientSession
 } from 'mongodb';
+import { z } from 'zod';
 import { collections, withTransaction } from '../database';
 import { Lock } from '../lock';
-import { ORIGIN } from '$env/static/private';
+import { ORIGIN } from '$lib/server/env-config';
 import { Kind } from 'nostr-tools';
 import { toBitcoins } from '$lib/utils/toBitcoins';
 import { getUnixTime, subHours } from 'date-fns';
@@ -19,7 +20,26 @@ import { isOrderFullyPaid } from '../orders';
 import { FRACTION_DIGITS_PER_CURRENCY } from '$lib/types/Currency';
 import { queueEmail } from '../email';
 import { useI18n } from '$lib/i18n';
-import { typedInclude } from '$lib/utils/typedIncludes';
+import { isChangeStreamPositionLost } from '../utils/isChangeStreamPositionLost';
+import type { PaymentMethod } from '../payment-methods';
+
+/**
+ * Email announcing a payment still waiting to be settled. `null` for the methods with
+ * nothing for the buyer to pay online. Typed as a full Record so a new payment method
+ * cannot compile until someone decides what it sends.
+ */
+const PENDING_PAYMENT_TEMPLATE = {
+	bitcoin: 'order.payment.pending.bitcoin',
+	lightning: 'order.payment.pending.lightning',
+	card: 'order.payment.pending.card',
+	'bank-transfer': 'order.payment.pending.bank-transfer',
+	paypal: 'order.payment.pending.paypal',
+	taler: 'order.payment.pending.taler',
+	osb: 'order.payment.pending.osb',
+	custom: 'order.payment.pending.custom',
+	'point-of-sale': null,
+	free: null
+} satisfies Record<PaymentMethod, EmailTemplateKey | null>;
 
 const lock = new Lock('order-notifications');
 
@@ -70,10 +90,7 @@ async function watch(opts?: { operationTime?: Timestamp }) {
 			changeStream?.close().catch(console.error);
 			changeStream = null;
 
-			if (
-				err instanceof MongoServerError &&
-				typedInclude(['ChangeStreamHistoryLost', 'ChangeStreamFatalError'], err.codeName)
-			) {
+			if (isChangeStreamPositionLost(err)) {
 				watch({ operationTime: Timestamp.fromBits(0, getUnixTime(subHours(new Date(), 1))) });
 			} else {
 				watch();
@@ -142,9 +159,12 @@ async function handleOrderNotification(order: Order): Promise<void> {
 		}
 
 		const { npub, email } = order.notifications.paymentStatus;
+		// Written with notifications off: neither the customer nor the shop hears about it. Its
+		// payments are still marked as handled, and the stock still refreshed.
+		const silent = !!order.skipNotifications;
 		for (const payment of payments) {
 			await withTransaction(async (session) => {
-				if (npub) {
+				if (npub && !silent) {
 					let content = `Payment for order #${order.number} is ${payment.status}, see ${ORIGIN}/order/${order._id}`;
 
 					if (payment.status === 'pending') {
@@ -193,32 +213,18 @@ async function handleOrderNotification(order: Order): Promise<void> {
 						}
 						break;
 					case 'pending':
-						switch (payment.method) {
-							case 'bitcoin':
-								templateKey = 'order.payment.pending.bitcoin';
-								break;
-							case 'lightning':
-								templateKey = 'order.payment.pending.lightning';
-								break;
-							case 'card':
-								templateKey = 'order.payment.pending.card';
-								break;
-							case 'bank-transfer':
-								templateKey = 'order.payment.pending.bank-transfer';
-								break;
-							case 'paypal':
-								templateKey = 'order.payment.pending.paypal';
-								break;
-							case 'point-of-sale':
-							case 'free':
-								// no email
-								break;
-						}
+						templateKey = PENDING_PAYMENT_TEMPLATE[payment.method];
+						break;
+					case 'failed':
+						break;
+					default:
+						payment.status satisfies never;
+						break;
 				}
 
 				const { t } = useI18n(order.locale || 'en');
 
-				if (templateKey) {
+				if (templateKey && !silent) {
 					const vars = {
 						orderNumber: order.number.toLocaleString(order.locale || 'en'),
 						orderLink: `${ORIGIN}/order/${order._id}`,
@@ -231,7 +237,9 @@ async function handleOrderNotification(order: Order): Promise<void> {
 							maximumFractionDigits: FRACTION_DIGITS_PER_CURRENCY[payment.price.currency],
 							minimumFractionDigits: FRACTION_DIGITS_PER_CURRENCY[payment.price.currency]
 						}),
-						currency: payment.price.currency
+						currency: payment.price.currency,
+						// Instructions snapshotted on the payment, for the pending.custom template.
+						customPaymentInstructions: payment.customPaymentMethod?.instructions ?? ''
 					};
 					if (email) {
 						await queueEmail(email, templateKey, vars, {
@@ -251,6 +259,10 @@ async function handleOrderNotification(order: Order): Promise<void> {
 					}
 				}
 				//#endregion
+
+				if (!silent && payment.status === 'paid' && isOrderFullyPaid(order)) {
+					await notifyAdminsOrderFullyPaidViaNostr(order, payment, session);
+				}
 
 				await collections.orders.updateOne(
 					{
@@ -274,4 +286,60 @@ async function handleOrderNotification(order: Order): Promise<void> {
 	} finally {
 		processingIds.delete(order._id.toString());
 	}
+}
+
+const npubSchema = z.string().startsWith('npub1', 'Invalid npub format');
+
+/**
+ * Sends a Nostr DM to every configured admin npub when an order transitions to
+ * fully paid. Idempotent across the payments loop: if the order was already
+ * fully paid before `payment` flipped to 'paid', no DM is sent — that earlier
+ * payment is the one that completed the order.
+ */
+async function notifyAdminsOrderFullyPaidViaNostr(
+	order: Order,
+	payment: Order['payments'][number],
+	session: ClientSession
+): Promise<void> {
+	const wasAlreadyFullyPaid = isOrderFullyPaid({
+		...order,
+		payments: order.payments.filter((p) => !p._id.equals(payment._id))
+	});
+	if (wasAlreadyFullyPaid) {
+		return;
+	}
+
+	const validNpubs = runtimeConfig.orderFullyPaidNotificationNpubs.filter((npub) => {
+		const result = npubSchema.safeParse(npub);
+		if (!result.success) {
+			console.warn(`Skipping invalid npub in orderFullyPaidNotificationNpubs: ${npub}`);
+		}
+		return result.success;
+	});
+	if (validNpubs.length === 0) {
+		return;
+	}
+
+	const total = order.currencySnapshot.main.totalPrice;
+	const formatted = total.amount.toLocaleString(order.locale || 'en', {
+		maximumFractionDigits: FRACTION_DIGITS_PER_CURRENCY[total.currency],
+		minimumFractionDigits: FRACTION_DIGITS_PER_CURRENCY[total.currency]
+	});
+	const content = `Order #${order.number} was fully paid, total amount ${formatted} ${total.currency}`;
+
+	await Promise.all(
+		validNpubs.map((dest) =>
+			collections.nostrNotifications.insertOne(
+				{
+					_id: new ObjectId(),
+					createdAt: new Date(),
+					kind: Kind.EncryptedDirectMessage,
+					updatedAt: new Date(),
+					content,
+					dest
+				},
+				{ session }
+			)
+		)
+	);
 }

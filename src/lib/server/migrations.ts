@@ -1,12 +1,111 @@
-import { ClientSession, ObjectId } from 'mongodb';
+import { ClientSession, ObjectId, type Filter } from 'mongodb';
 import { collections, withTransaction } from './database';
 import { marked } from 'marked';
 import { env } from '$env/dynamic/private';
-import type { OrderPayment } from '$lib/types/Order';
+import type { Order, OrderPayment } from '$lib/types/Order';
 import { Lock } from './lock';
-import { ORIGIN } from '$env/static/private';
+import { ORIGIN } from '$lib/server/env-config';
+import type { PosPaymentSubtype } from '$lib/types/PosPaymentSubtype';
+import { CURRENCIES, FRACTION_DIGITS_PER_CURRENCY } from '$lib/types/Currency';
+import type { SubscriptionDuration } from '$lib/types/SubscriptionDuration';
+import {
+	DEFAULT_CMS_PAGES,
+	buildDefaultCmsPageFields,
+	isUntouchedDefaultCmsPage
+} from '$lib/server/defaultCmsPages';
+import { isPublicZeroCriteriaDiscount, publicDiscountPriceSnapshot } from './discount';
+import {
+	ensureApiOrderLabel,
+	ensureCatalogIntegrityLabel
+} from './api/v1/orders/ensureCatalogIntegrityLabel';
+import { defaultLanguageText } from './i18n-defaults';
+import { languages, type LanguageKey } from '$lib/translations';
 
-const migrations = [
+// An upsert rather than find-then-insert: every instance seeds at start-up, and two starting
+// together on an empty database would otherwise both insert and one would hit a duplicate key.
+export async function ensureDefaultSearchlist(session?: ClientSession): Promise<void> {
+	const now = new Date();
+	await collections.searchlists.updateOne(
+		{ _id: 'default' },
+		{
+			$setOnInsert: {
+				name: 'default',
+				displayWidgetName: false,
+				hideSearchbar: true,
+				prefillSearchterm: false,
+				hideSearchterm: false,
+				searchTargets: {
+					title: true,
+					shortDescription: true,
+					longDescription: true,
+					productTags: false,
+					productVariation: false,
+					productCustomCta: false,
+					productCmsBefore: false,
+					productCmsAfter: false
+				},
+				filters: {
+					price: { enabled: false },
+					stock: { enabled: false, defaultChecked: false },
+					tags: { enabled: false, allowedTagIds: [] }
+				},
+				sort: {
+					displayed: false,
+					options: ['alphaAsc', 'alphaDesc', 'priceAsc', 'priceDesc', 'createdAsc', 'createdDesc'],
+					default: 'alphaAsc'
+				},
+				view: { default: 'grid', hideToggle: true },
+				pagination: { mode: 'loadMore', perPage: 12 },
+				createdAt: now,
+				updatedAt: now
+			}
+		},
+		{ session, upsert: true }
+	);
+}
+
+export async function ensureSearchSearchlist(session?: ClientSession): Promise<void> {
+	const now = new Date();
+	await collections.searchlists.updateOne(
+		{ _id: 'search' },
+		{
+			$setOnInsert: {
+				name: 'Recherche',
+				displayWidgetName: false,
+				hideSearchbar: false,
+				prefillSearchterm: false,
+				hideSearchterm: false,
+				searchTargets: {
+					title: true,
+					shortDescription: true,
+					longDescription: true,
+					productTags: false,
+					productVariation: false,
+					productCustomCta: false,
+					productCmsBefore: false,
+					productCmsAfter: false
+				},
+				filters: {
+					price: { enabled: true },
+					stock: { enabled: true, defaultChecked: false },
+					tags: { enabled: false, allowedTagIds: [] }
+				},
+				sort: {
+					displayed: true,
+					options: ['alphaAsc', 'alphaDesc', 'priceAsc', 'priceDesc', 'createdAsc', 'createdDesc'],
+					default: 'alphaAsc'
+				},
+				view: { default: 'grid', hideToggle: false },
+				pagination: { mode: 'loadMore', perPage: 12 },
+				createdAt: now,
+				updatedAt: now
+			}
+		},
+		{ session, upsert: true }
+	);
+}
+
+export const migrations = [
 	{
 		_id: new ObjectId('65281201e92e590e858af6cb'),
 		name: 'Migrate CMS page content from Markdown to HTML',
@@ -592,13 +691,461 @@ const migrations = [
 				{ session }
 			);
 		}
+	},
+	{
+		_id: new ObjectId('684af38a6fbd314f44a84f88'),
+		name: 'Set standalone for products with hasVariations',
+		run: async (session: ClientSession) => {
+			await collections.products.updateMany(
+				{ hasVariations: true, standalone: { $ne: true } },
+				{ $set: { standalone: true } },
+				{ session }
+			);
+		}
+	},
+	{
+		_id: new ObjectId('68e52126bf9841f187344d14'),
+		name: 'Create default PoS payment subtype: Cash',
+		run: async (session: ClientSession) => {
+			const existingCount = await collections.posPaymentSubtypes.countDocuments({}, { session });
+			if (existingCount > 0) {
+				console.log('PoS payment subtypes already exist, skipping migration');
+				return;
+			}
+
+			const language = await defaultLanguage(session);
+			const defaultSubtype: PosPaymentSubtype = {
+				_id: new ObjectId(),
+				slug: 'cash',
+				name: defaultLanguageText(language, 'admin.posPayments.defaultCashName'),
+				description: defaultLanguageText(language, 'admin.posPayments.defaultCashDescription'),
+				sortOrder: 1,
+				createdAt: new Date(),
+				updatedAt: new Date()
+			};
+
+			await collections.posPaymentSubtypes.insertOne(defaultSubtype, { session });
+
+			console.log('Created default PoS payment subtype: Cash');
+		}
+	},
+	{
+		_id: new ObjectId('67558e01e92e590e858af9cd'),
+		name: 'Create default tag group for existing POS configurations',
+		run: async (session: ClientSession) => {
+			const existingGroups = await collections.tagGroups.countDocuments({}, { session });
+			if (existingGroups > 0) {
+				return;
+			}
+
+			const config = await collections.runtimeConfig.findOne({ _id: 'posTouchTag' }, { session });
+			const posTouchTag = (config?.data as string[]) ?? [];
+
+			if (posTouchTag.length === 0) {
+				return;
+			}
+
+			await collections.tagGroups.insertOne(
+				{
+					_id: new ObjectId().toHexString(),
+					name: 'All Tags',
+					tagIds: posTouchTag,
+					order: 0,
+					createdAt: new Date(),
+					updatedAt: new Date()
+				},
+				{ session }
+			);
+		}
+	},
+	{
+		_id: new ObjectId('679145a0e92e590e858af001'),
+		name: 'Seed default tag families',
+		run: async (session: ClientSession) => {
+			const existingCount = await collections.tagFamilies.countDocuments({}, { session });
+			if (existingCount > 0) {
+				return;
+			}
+
+			const defaultFamilies = [
+				{ _id: 'creators', name: 'Creators', order: 1 },
+				{ _id: 'retailers', name: 'Retailers', order: 2 },
+				{ _id: 'events', name: 'Events', order: 3 },
+				{ _id: 'temporal', name: 'Temporal', order: 4 }
+			];
+
+			await collections.tagFamilies.insertMany(
+				defaultFamilies.map((f) => ({
+					...f,
+					createdAt: new Date(),
+					updatedAt: new Date()
+				})),
+				{ session }
+			);
+		}
+	},
+	{
+		_id: new ObjectId('6a0f4880e92e590e85af2535'),
+		name: 'Round product prices to integer for zero-decimal currencies (issue #2535)',
+		run: async (session: ClientSession) => {
+			// SAT excluded: crypto unit, already integer.
+			const ZERO_DECIMAL_CURRENCIES = CURRENCIES.filter(
+				(c) => FRACTION_DIGITS_PER_CURRENCY[c] === 0 && c !== 'SAT'
+			);
+
+			await collections.products.updateMany(
+				{ 'price.currency': { $in: ZERO_DECIMAL_CURRENCIES } },
+				[
+					{
+						$set: {
+							'price.amount': { $round: ['$price.amount', 0] },
+							'price.precision': 0
+						}
+					}
+				],
+				{ session }
+			);
+		}
+	},
+	{
+		_id: new ObjectId('660d1e8a2f1e0c0001787001'),
+		name: 'Seed default searchlist (issue #1787)',
+		run: async (session: ClientSession) => {
+			await ensureDefaultSearchlist(session);
+		}
+	},
+	{
+		_id: new ObjectId('660d1e8a2f1e0c0001787002'),
+		name: 'Backfill displayWidgetName + hideSearchbar on default searchlist (issue #1787)',
+		run: async (session: ClientSession) => {
+			await collections.searchlists.updateMany(
+				{ displayWidgetName: { $exists: false } },
+				{ $set: { displayWidgetName: false, updatedAt: new Date() } },
+				{ session }
+			);
+			await collections.searchlists.updateOne(
+				{ _id: 'default' },
+				{ $set: { hideSearchbar: true, updatedAt: new Date() } },
+				{ session }
+			);
+		}
+	},
+	{
+		_id: new ObjectId('660d1e8a2f1e0c0001787003'),
+		name: 'Backfill filters.tags on searchlists (issue #1787)',
+		run: async (session: ClientSession) => {
+			await collections.searchlists.updateMany(
+				{ 'filters.tags': { $exists: false } },
+				{
+					$set: {
+						'filters.tags': { enabled: false, allowedTagIds: [] },
+						updatedAt: new Date()
+					}
+				},
+				{ session }
+			);
+		}
+	},
+	{
+		_id: new ObjectId('660d1e8a2f1e0c0001787004'),
+		name: 'Seed search searchlist (issue #1787)',
+		run: async (session: ClientSession) => {
+			await ensureSearchSearchlist(session);
+		}
+	},
+	{
+		_id: new ObjectId('6b1f4880e92e590e85af2388'),
+		name: 'Move subscription duration to product level (issue #2388)',
+		run: async (session: ClientSession) => {
+			const config = await collections.runtimeConfig.findOne(
+				{ _id: 'subscriptionDuration' },
+				{ session }
+			);
+			const globalDuration = (config?.data as SubscriptionDuration) ?? 'month';
+			await collections.products.updateMany(
+				{ type: 'subscription', subscriptionDuration: { $exists: false } },
+				{ $set: { subscriptionDuration: globalDuration } },
+				{ session }
+			);
+		}
+	},
+	{
+		_id: new ObjectId('6b1f4880e92e590e85af2636'),
+		name: 'Backfill stable ids on layout links + re-key link translations (issue #2636)',
+		run: async (session: ClientSession) => {
+			const LINK_KEYS = ['topbarLinks', 'navbarLinks', 'footerLinks'] as const;
+			// Stable ids of the default (baseConfig) links, by position — used to re-key overrides
+			// on shops that never customized their main links (no runtimeConfig doc to read ids from).
+			const DEFAULT_IDS: Record<(typeof LINK_KEYS)[number], string[]> = {
+				topbarLinks: ['session', 'search'],
+				navbarLinks: ['home', 'catalog'],
+				footerLinks: ['terms', 'privacy']
+			};
+			type Link = { id?: string; label: string; href: string };
+
+			// 1. Backfill an id on every customized main link (docs the operator saved via
+			//    /admin/layout). Un-customized shops keep baseConfig defaults, which already ship
+			//    stable ids, so there is no DB doc to touch.
+			const mainIdsByKey: Record<string, string[]> = {};
+			for (const key of LINK_KEYS) {
+				const doc = await collections.runtimeConfig.findOne({ _id: key }, { session });
+				if (doc && Array.isArray(doc.data)) {
+					const links = (doc.data as Link[]).map((l) => ({
+						id: l.id || crypto.randomUUID(),
+						label: l.label,
+						href: l.href
+					}));
+					await collections.runtimeConfig.updateOne(
+						{ _id: key },
+						{ $set: { data: links, updatedAt: new Date() } },
+						{ session }
+					);
+					mainIdsByKey[key] = links.map((l) => l.id);
+				} else {
+					mainIdsByKey[key] = DEFAULT_IDS[key];
+				}
+			}
+
+			// 2. Re-key each locale's link overrides from array position to the main link id. The
+			//    stored overrides were positionally aligned with the main config, so position i maps
+			//    to mainIdsByKey[key][i]; entries beyond the main config (or fully empty) are dropped.
+			const configDocs = await collections.runtimeConfig.find({}, { session }).toArray();
+			for (const doc of configDocs) {
+				const docId = doc._id as string;
+				if (
+					typeof docId !== 'string' ||
+					!docId.startsWith('translations.') ||
+					!docId.endsWith('.config')
+				) {
+					continue;
+				}
+				const data = doc.data as Record<string, unknown> | null;
+				if (!data) {
+					continue;
+				}
+				let changed = false;
+				for (const key of LINK_KEYS) {
+					const arr = data[key];
+					if (Array.isArray(arr) && arr.some((e) => e && typeof e === 'object' && !('id' in e))) {
+						const mainIds = mainIdsByKey[key] ?? [];
+						data[key] = (arr as Link[])
+							.map((t, i) =>
+								mainIds[i] ? { id: mainIds[i], label: t.label ?? '', href: t.href ?? '' } : null
+							)
+							.filter((x): x is { id: string; label: string; href: string } =>
+								Boolean(x && (x.label || x.href))
+							);
+						changed = true;
+					}
+				}
+				if (changed) {
+					await collections.runtimeConfig.updateOne(
+						{ _id: doc._id },
+						{ $set: { data, updatedAt: new Date() } },
+						{ session }
+					);
+				}
+			}
+		}
+	},
+	{
+		_id: new ObjectId('6b1f4880e92e590e85af2492'),
+		name: 'Drop single-currency (SAT) amount from order.vat; amounts live in currencySnapshot (issue #2492)',
+		run: async (session: ClientSession) => {
+			// Old orders stored order.vat[].price/partialPrice in the internal SAT unit. The correct
+			// per-currency amounts are already frozen in currencySnapshot.*.vat, so we only need to
+			// reduce each entry to its {rate, country} breakdown — no rate lookup required.
+			const cursor = collections.orders.find({ 'vat.price': { $exists: true } } as Filter<Order>, {
+				projection: { vat: 1 },
+				session
+			});
+			for await (const order of cursor) {
+				const vat = (order.vat ?? []).map(({ rate, country }) => ({ rate, country }));
+				await collections.orders.updateOne({ _id: order._id }, { $set: { vat } }, { session });
+			}
+		}
+	},
+	{
+		_id: new ObjectId('000000000000000000002504'),
+		name: 'Backfill public discount price history (issue #2504)',
+		run: async (session: ClientSession) => {
+			const discounts = await collections.discounts
+				.find({ mode: 'percentage' }, { session })
+				.toArray();
+			for (const discount of discounts) {
+				if (!isPublicZeroCriteriaDiscount(discount)) {
+					continue;
+				}
+				// Idempotent: skip discounts already represented in the price calendar.
+				const already = await collections.accountingLogs.findOne(
+					{ eventType: 'discountPublicPriceChange', objectId: discount._id },
+					{ session }
+				);
+				if (already) {
+					continue;
+				}
+				await collections.accountingLogs.insertOne(
+					{
+						_id: new ObjectId(),
+						eventType: 'discountPublicPriceChange',
+						objectType: 'discount',
+						objectId: discount._id,
+						before: null,
+						after: publicDiscountPriceSnapshot(discount),
+						createdAt: discount.createdAt ?? new Date()
+					},
+					{ session }
+				);
+			}
+		}
+	},
+	{
+		_id: new ObjectId('6b1f4880e92e590e85af0878'),
+		name: 'Backfill translations on untouched default CMS pages (issue #878)',
+		run: async (session: ClientSession) => {
+			const pages = await collections.cmsPages
+				.find(
+					{ _id: { $in: [...DEFAULT_CMS_PAGES] } },
+					{ projection: { _id: 1, title: 1, content: 1, translations: 1 }, session }
+				)
+				.toArray();
+
+			for (const page of pages) {
+				const slug = page._id as (typeof DEFAULT_CMS_PAGES)[number];
+				if (
+					!isUntouchedDefaultCmsPage(slug, page) ||
+					(page.translations && Object.keys(page.translations).length > 0)
+				) {
+					continue;
+				}
+				const { translations } = buildDefaultCmsPageFields(slug);
+				await collections.cmsPages.updateOne(
+					{ _id: slug },
+					{ $set: { translations, updatedAt: new Date() } },
+					{ session }
+				);
+			}
+		}
+	},
+	{
+		_id: new ObjectId('6b2a91c4e92e590e85af1120'),
+		name: 'Translate the untouched default PoS cash subtype (issue #878)',
+		run: async (session: ClientSession) => {
+			const language = await defaultLanguage(session);
+			const name = defaultLanguageText(language, 'admin.posPayments.defaultCashName');
+			const description = defaultLanguageText(language, 'admin.posPayments.defaultCashDescription');
+			if (name === 'Cash' && description === 'Cash payments') {
+				return;
+			}
+			// Only the untouched English default is rewritten: a shop that renamed its cash
+			// subtype keeps its own wording.
+			await collections.posPaymentSubtypes.updateOne(
+				{ slug: 'cash', name: 'Cash', description: 'Cash payments' },
+				{ $set: { name, description, updatedAt: new Date() } },
+				{ session }
+			);
+		}
+	},
+	{
+		_id: new ObjectId('6b1f4880e92e590e85af2568'),
+		name: 'Drop the null booking spec stored on products created without one (issue #2568)',
+		run: async (session: ClientSession) => {
+			await collections.products.updateMany(
+				{ bookingSpec: { $type: 'null' } },
+				{ $unset: { bookingSpec: '' } },
+				{ session }
+			);
+		}
+	},
+	{
+		_id: new ObjectId('000000000000000000002899'),
+		name: 'Attest the SSO e-mails the large providers released, on sessions predating the flag',
+		run: async (session: ClientSession) => {
+			// An SSO address only identifies a customer once the provider attests it. Sessions
+			// written before that flag existed carry none, so their address stops matching orders
+			// it used to match — for up to a year, until the customer signs in again.
+			//
+			// These four release only an address they own, which is why `hooks.server.ts` marks
+			// their new sessions verified outright; this backfills the ones already stored.
+			// Entries from an operator-configured OIDC server are deliberately left alone: be-BOP
+			// cannot know whether that server checks addresses, which is the whole point of the
+			// flag. They are told apart by their id shape — Auth.js prefixes it with the provider
+			// name, an OIDC `sub` is arbitrary — so naming an OIDC slug after a provider is not
+			// enough to be trusted here.
+			const AUTHJS_PROVIDERS = ['github', 'google', 'facebook', 'twitter'];
+
+			await collections.sessions.updateMany(
+				{
+					sso: {
+						$elemMatch: {
+							provider: { $in: AUTHJS_PROVIDERS },
+							emailVerified: { $exists: false }
+						}
+					}
+				},
+				{ $set: { 'sso.$[entry].emailVerified': true } },
+				{
+					session,
+					arrayFilters: [
+						{
+							'entry.emailVerified': { $exists: false },
+							$or: AUTHJS_PROVIDERS.map((provider) => ({
+								'entry.provider': provider,
+								'entry.id': { $regex: `^${provider}-` }
+							}))
+						}
+					]
+				}
+			);
+		}
+	},
+	{
+		_id: new ObjectId('6af4bb4eaa73d77c82cc4b79'),
+		name: 'Let an API key write several orders with the same external order id',
+		run: async () => {
+			// Same key, same name: the unique index has to go before the plain one can take its place.
+			await collections.orders
+				.dropIndex('externalSourceApiKeyId_1_externalOrderId_1')
+				.catch(console.error);
+			await collections.orders
+				.createIndex({ externalSourceApiKeyId: 1, externalOrderId: 1 }, { sparse: true })
+				.catch(console.error);
+		}
 	}
 ];
+
+/**
+ * Migrations cannot import runtimeConfig: runtime-config.ts imports runMigrations, which
+ * would make the cycle. Read the shop language straight from its collection instead.
+ */
+async function defaultLanguage(session: ClientSession): Promise<LanguageKey> {
+	const doc = await collections.runtimeConfig.findOne({ _id: 'defaultLanguage' }, { session });
+	const value = doc?.data;
+	return typeof value === 'string' && value in languages ? (value as LanguageKey) : 'en';
+}
 
 export async function runMigrations() {
 	if (env.VITEST) {
 		return;
 	}
+
+	/**
+	 * Before the lock, and before both early returns below.
+	 *
+	 * A brand-new shop records every migration as done and returns; an instance that loses the lock
+	 * returns too. Seeding at the end of this function made it conditional on a path a first start
+	 * never takes, so a shop pointed at an empty database and started once had no searchlist at all,
+	 * and only a restart gave it one.
+	 *
+	 * Safe here: both are idempotent and depend on no migration. They also re-create a list somebody
+	 * removed straight from Mongo — the admin refuses to delete them, a shell does not.
+	 */
+	await ensureDefaultSearchlist();
+	await ensureSearchSearchlist();
+	// A shop should see the labels the API puts on orders before the first integration sale.
+	await ensureApiOrderLabel();
+	await ensureCatalogIntegrityLabel();
+
 	const lock = await Lock.tryAcquire('migrations');
 	if (!lock) {
 		return;
@@ -646,7 +1193,23 @@ export async function runMigrations() {
 		lock.destroy();
 	}
 
-	while ((await collections.migrations.countDocuments()) < migrations.length) {
+	/**
+	 * Only the lock holder gets here, and it has just written those records itself: a count that
+	 * never catches up means one was lost, not that another instance is still working. Waiting for
+	 * ever on it kept the mismatch silent while the instance served traffic.
+	 */
+	const waitUntil = Date.now() + 60_000;
+	for (;;) {
+		const recorded = await collections.migrations.countDocuments();
+		if (recorded >= migrations.length) {
+			break;
+		}
+		if (Date.now() > waitUntil) {
+			console.error(
+				`migrations: ${recorded} recorded for ${migrations.length} known, still short after 60s — carrying on`
+			);
+			break;
+		}
 		await new Promise((resolve) => setTimeout(resolve, 1000));
 	}
 }

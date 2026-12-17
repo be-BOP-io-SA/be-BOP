@@ -23,11 +23,30 @@ export interface Cart extends Timestamps {
 		booking?: {
 			start: Date;
 			end: Date;
+			/** List of specific dates booked (for non-contiguous multi-day bookings) */
+			bookedDates?: Date[];
 		};
 		customPrice?: { amount: number; currency: Currency };
 		reservedUntil?: Date;
 		depositPercentage?: number;
+		discountPercentage?: number;
+		discountJustification?: string;
 		internalNote?: { value: string; updatedAt: Date; updatedById?: User['_id'] };
 		chosenVariations?: Record<string, string>;
 	}>;
+	promoCode?: string;
+	orderTabSlug?: string;
+	orderTabId?: ObjectId;
+	splitMode?: 'items' | 'shares';
+
+	/**
+	 * Server-side snapshot of cart items captured right before a cart-from-URL
+	 * mutation (add/replace/merge). Consumed by the rollbackNew action so the
+	 * undo never trusts client-supplied data.
+	 */
+	pendingSnapshot?: {
+		id: string;
+		items: Cart['items'];
+		createdAt: Date;
+	};
 }

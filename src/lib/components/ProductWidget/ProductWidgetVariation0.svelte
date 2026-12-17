@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/stores';
 	import type { Picture } from '$lib/types/Picture';
 	import PictureComponent from '../Picture.svelte';
 	import PriceTag from '../PriceTag.svelte';
@@ -11,10 +12,13 @@
 	export let product: ProductWidgetProduct;
 	export let hasDigitalFiles: boolean;
 	export let canAddToCart: boolean;
+	export let externalUrl: string | undefined = undefined;
 
 	let className = '';
 	export { className as class };
 	const { t } = useI18n();
+
+	$: productUrl = externalUrl ?? `/product/${product._id}`;
 </script>
 
 <div
@@ -24,14 +28,24 @@
 		<ProductType {product} {hasDigitalFiles} class="last:rounded-tr first:rounded-bl pl-2" />
 	</div>
 	<div class="flex flex-col text-center">
-		<a href="/product/{product._id}" class="flex flex-col items-center">
+		<a
+			href={productUrl}
+			class="flex flex-col items-center"
+			target={externalUrl ? '_blank' : undefined}
+			rel={externalUrl ? 'noopener noreferrer' : undefined}
+		>
 			<PictureComponent picture={pictures[0]} class="object-contain max-h-[174px] max-w-full" />
 		</a>
 	</div>
 
 	<div class="flex flex-col">
 		<div class="flex flex-row justify-between">
-			<a href="/product/{product._id}" class="flex flex-col items-center">
+			<a
+				href={productUrl}
+				class="flex flex-col items-center"
+				target={externalUrl ? '_blank' : undefined}
+				rel={externalUrl ? 'noopener noreferrer' : undefined}
+			>
 				<h2 class="text-2xl body-title">{product.name}</h2>
 			</a>
 
@@ -48,15 +62,33 @@
 					currency={product.price.currency}
 					secondary
 				/>
-				<span class="font-semibold">{t('product.vatExcluded')}</span>
+				{#if !$page.data.vatExempted}
+					<span class="font-semibold">{t('product.vatExcluded')}</span>
+				{/if}
 			</div>
 		</div>
-		<a href="/product/{product._id}" class="flex flex-col">
+		<a
+			href={productUrl}
+			class="flex flex-col"
+			target={externalUrl ? '_blank' : undefined}
+			rel={externalUrl ? 'noopener noreferrer' : undefined}
+		>
 			<p class="mt-2">
 				{product.shortDescription}
 			</p>
 		</a>
-		{#if canAddToCart}
+		{#if externalUrl}
+			<div class="flex flex-row items-end justify-end">
+				<a
+					href={externalUrl}
+					target="_blank"
+					rel="noopener noreferrer"
+					class="btn cartPreview-mainCTA"
+				>
+					{t('product.cta.view')}
+				</a>
+			</div>
+		{:else if canAddToCart}
 			<div class="flex flex-row items-end justify-end">
 				<AddToCart {product} picture={pictures[0]} class="btn cartPreview-mainCTA" />
 			</div>

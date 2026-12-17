@@ -1,19 +1,24 @@
-import { S3_BUCKET } from '$env/static/private';
+import { runtimeConfig } from '$lib/server/runtime-config';
 import { collections } from '$lib/server/database';
-import { publicS3Client, secureLink } from '$lib/server/s3';
+import { getPublicS3Client, secureLink } from '$lib/server/s3';
 import { generateId } from '$lib/utils/generateId';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import * as mimeTypes from 'mime-types';
 import { z } from 'zod';
+import { error } from '@sveltejs/kit';
+import { MAX_PICTURE_SIZE } from '$lib/types/Picture';
 
 export async function POST({ request }) {
 	const body = z
 		.object({
-			fileSize: z.number().int().min(1).max(20_000_000),
+			fileSize: z.number().int().min(1),
 			fileName: z.string().trim().min(1).max(500)
 		})
 		.parse(await request.json());
+	if (body.fileSize > MAX_PICTURE_SIZE) {
+		throw error(413, 'The picture is too large');
+	}
 
 	const pictureId = generateId(body.fileName, true);
 
@@ -24,9 +29,9 @@ export async function POST({ request }) {
 
 	const presignedUrl = secureLink(
 		await getSignedUrl(
-			publicS3Client,
+			getPublicS3Client(),
 			new PutObjectCommand({
-				Bucket: S3_BUCKET,
+				Bucket: runtimeConfig.s3.bucket,
 				Key: key,
 				...(contentType ? { ContentType: contentType } : {}),
 				ContentLength: body.fileSize

@@ -3,21 +3,83 @@ import { collections, withTransaction } from './database';
 import {
 	checkProductVariationsIntegrity,
 	DEFAULT_MAX_QUANTITY_PER_ORDER,
+	exceedsMaximumPrice,
 	productPriceWithVariations,
 	type Product
 } from '$lib/types/Product';
 import { error } from '@sveltejs/kit';
 import { runtimeConfig } from './runtime-config';
-import { amountOfProductReserved, refreshAvailableStockInDb } from './product';
+import { amountOfStockReserved, refreshAvailableStockInDb } from './product';
 import type { Cart } from '$lib/types/Cart';
 import type { UserIdentifier } from '$lib/types/UserIdentifier';
 import { userQuery } from './user';
 import { removeEmpty } from '$lib/utils/removeEmpty';
-import { addMinutes } from 'date-fns';
+import { addDays, addMinutes } from 'date-fns';
+import { isSameDayInShopTz, sameDayBookingStatus } from '$lib/utils/sameDayBooking';
 import type { Currency } from '$lib/types/Currency';
 import { toCurrency } from '$lib/utils/toCurrency';
 import { sum } from '$lib/utils/sum';
 import { deepEquals } from '$lib/utils/deep-equals';
+
+export const CART_ERROR_CODES = [
+	'NOT_FOR_SALE',
+	'NOT_PWYW',
+	'BOOKING_INFO_REQUIRED',
+	'BOOKING_SAME_DAY_DISABLED',
+	'BOOKING_SAME_DAY_CUTOFF_PASSED',
+	'MAX_PRICE_EXCEEDED',
+	'SUBSCRIPTION_CUSTOM_PRICE',
+	'NOT_PREORDER',
+	'MAX_ITEMS_REACHED',
+	'OUT_OF_STOCK',
+	'STANDALONE_QTY_ONE',
+	'VARIATION_INVALID',
+	'MAX_PER_ORDER',
+	'INVALID_QUANTITY',
+	'INVALID_PRICE'
+] as const;
+export type CartErrorCode = (typeof CART_ERROR_CODES)[number];
+
+function cartError(
+	code: CartErrorCode,
+	message: string,
+	params?: Record<string, string | number>
+): never {
+	throw error(400, { code, message, ...(params && { params }) });
+}
+
+/**
+ * Re-applies a server-side cart snapshot atomically and releases any reserved
+ * stock for items that were dropped or kept. Returns false when the snapshot
+ * id does not match — protects against forged ids from the client.
+ */
+export async function restoreFromPendingSnapshot(
+	cart: Cart,
+	snapshotId: string
+): Promise<{ restored: boolean }> {
+	if (cart.pendingSnapshot?.id !== snapshotId) {
+		return { restored: false };
+	}
+	const restoredItems = cart.pendingSnapshot.items;
+	const allProductIds = new Set<string>([
+		...cart.items.map((i) => i.productId),
+		...restoredItems.map((i) => i.productId)
+	]);
+	await withTransaction(async (session) => {
+		await collections.carts.updateOne(
+			{ _id: cart._id, 'pendingSnapshot.id': snapshotId },
+			{
+				$set: { items: restoredItems, updatedAt: new Date() },
+				$unset: { pendingSnapshot: '' }
+			},
+			{ session }
+		);
+		for (const productId of allProductIds) {
+			await refreshAvailableStockInDb(productId, session);
+		}
+	});
+	return { restored: true };
+}
 
 export async function getCartFromDb(params: { user: UserIdentifier }): Promise<Cart> {
 	let res = await collections.carts.findOne(userQuery(params.user), { sort: { _id: -1 } });
@@ -69,6 +131,26 @@ function canAddToCart(
 	}
 }
 
+export function findItemInCart(
+	cart: Cart,
+	productId: string,
+	lineId?: string,
+	/**
+	 * When `lineId` is provided, `depositPercentage` is ignored
+	 */
+	depositPercentage?: number
+) {
+	return cart.items.find(
+		(item) =>
+			item.productId === productId &&
+			(lineId
+				? item._id === lineId
+				: depositPercentage
+				? item.depositPercentage === depositPercentage
+				: true)
+	);
+}
+
 /**
  * Be wary if adding Zod: called from NostR as well and need human readable error messages
  */
@@ -84,41 +166,80 @@ export async function addToCartInDb(
 		booking?: {
 			time: Date;
 			durationMinutes: number;
+			bookedDates?: Date[];
 		};
 		lineId?: string;
+		cart?: Cart;
 		mode: 'eshop' | 'nostr' | 'pos';
 	}
 ) {
 	if (!canAddToCart(product, params.user, params.mode)) {
-		throw error(400, "Product can't be added to basket ");
+		cartError('NOT_FOR_SALE', "Product can't be added to basket ");
+	}
+
+	// Every stock and price guard below is a comparison, and comparisons against NaN are all
+	// false — one non-finite value would slip past the lot and then poison the stock counters.
+	if (!Number.isFinite(quantity)) {
+		cartError('INVALID_QUANTITY', 'Invalid quantity');
+	}
+
+	if (params.customPrice && !Number.isFinite(params.customPrice.amount)) {
+		cartError('INVALID_PRICE', 'Invalid price');
 	}
 
 	if (params.customPrice && !product.payWhatYouWant) {
-		throw error(400, 'Product is not pay what you want');
+		cartError('NOT_PWYW', 'Product is not pay what you want');
 	}
 
 	if (product.bookingSpec && !params.booking) {
-		throw error(400, 'Product is a booking, please provide booking time and duration');
+		cartError(
+			'BOOKING_INFO_REQUIRED',
+			'Product is a booking, please provide booking time and duration'
+		);
+	}
+
+	// Same-day rule for 24h-slot bookings. Defense in depth — the date picker already greys out
+	// today, but a direct POST (curl, Nostr, stale tab) could still bypass the client check.
+	// All comparisons happen in the shop's timezone via the shared helper.
+	if (product.bookingSpec && params.booking) {
+		const spec = product.bookingSpec;
+		const now = new Date();
+		const tz = spec.schedule.timezone;
+		const datesToCheck = params.booking.bookedDates?.length
+			? params.booking.bookedDates
+			: [params.booking.time];
+		const includesToday = datesToCheck.some((d) => isSameDayInShopTz(d, now, tz));
+		if (includesToday) {
+			const status = sameDayBookingStatus(spec, now);
+			if (status === 'disabled') {
+				cartError('BOOKING_SAME_DAY_DISABLED', 'Same-day booking is not allowed for this product');
+			}
+			if (status === 'cutoffPassed') {
+				const maxHour = spec.sameDayBookingMaxHour ?? '14:00';
+				cartError(
+					'BOOKING_SAME_DAY_CUTOFF_PASSED',
+					`Same-day booking cutoff (${maxHour}) has passed`,
+					{ maxHour }
+				);
+			}
+		}
 	}
 
 	if (
 		params.customPrice &&
 		product.payWhatYouWant &&
 		product.maximumPrice &&
-		toCurrency(
-			params.customPrice.currency,
-			product.maximumPrice.amount,
-			product.maximumPrice.currency
-		) < params.customPrice.amount
+		exceedsMaximumPrice(product, params.customPrice)
 	) {
-		throw error(
-			400,
-			`Product price must be less than ${product.maximumPrice.amount} ${product.maximumPrice.currency}`
+		cartError(
+			'MAX_PRICE_EXCEEDED',
+			`Product price must be less than ${product.maximumPrice.amount} ${product.maximumPrice.currency}`,
+			{ max: product.maximumPrice.amount, currency: product.maximumPrice.currency }
 		);
 	}
 
 	if (params.customPrice && product.type === 'subscription') {
-		throw error(400, 'Product is a subscription, cannot set custom price');
+		cartError('SUBSCRIPTION_CUSTOM_PRICE', 'Product is a subscription, cannot set custom price');
 	}
 
 	if (quantity < 0) {
@@ -126,7 +247,7 @@ export async function addToCartInDb(
 	}
 
 	if (product.availableDate && !product.preorder && product.availableDate > new Date()) {
-		throw error(400, 'Product is not available for preorder');
+		cartError('NOT_PREORDER', 'Product is not available for preorder');
 	}
 
 	const depositPercentage = product.deposit?.enforce
@@ -135,20 +256,14 @@ export async function addToCartInDb(
 		? product.deposit.percentage
 		: undefined;
 
-	let cart = await getCartFromDb({ user: params.user });
+	let cart = params.cart ?? (await getCartFromDb({ user: params.user }));
 	if (
 		runtimeConfig.cartMaxSeparateItems &&
 		cart.items.length >= runtimeConfig.cartMaxSeparateItems
 	) {
-		throw error(400, 'Cart has too many items');
+		cartError('MAX_ITEMS_REACHED', 'Cart has too many items');
 	}
-	const existingItem = cart.items.find(
-		(item) =>
-			item.productId === product._id &&
-			(params.lineId
-				? item._id === params.lineId
-				: (item.depositPercentage ?? undefined) === (depositPercentage ?? undefined))
-	);
+	const existingItem = findItemInCart(cart, product._id, params.lineId, depositPercentage);
 
 	const totalQuantityInCart = () =>
 		sum(cart.items.filter((item) => item.productId === product._id).map((item) => item.quantity));
@@ -156,30 +271,55 @@ export async function addToCartInDb(
 	const availableAmount = await computeAvailableAmount(product, cart);
 
 	if (availableAmount <= 0) {
-		throw error(400, 'Product is out of stock');
+		cartError('OUT_OF_STOCK', 'Product is out of stock');
 	}
 
 	if (product.standalone || product.bookingSpec) {
 		if (quantity !== 1) {
-			throw error(400, 'You can only order one of this product');
+			cartError('STANDALONE_QTY_ONE', 'You can only order one of this product');
 		}
 	}
+
+	if (
+		product.variations?.length &&
+		!checkProductVariationsIntegrity(product, params.chosenVariations)
+	) {
+		cartError('VARIATION_INVALID', 'error matching on variations choice');
+	}
+
+	// A chosen option's surcharge is part of the floor, pay-what-you-want or not.
+	const listPriceAmount = product.variations?.length
+		? productPriceWithVariations(product, params.chosenVariations)
+		: product.price.amount;
 
 	if (params.customPrice) {
 		params.customPrice.amount = Math.max(
 			params.customPrice.amount,
-			toCurrency(params.customPrice.currency, product.price.amount, product.price.currency)
+			toCurrency(params.customPrice.currency, listPriceAmount, product.price.currency)
 		);
-	} else if (
-		product.variations?.length &&
-		checkProductVariationsIntegrity(product, params.chosenVariations)
-	) {
+	} else if (product.variations?.length) {
 		params.customPrice = {
-			amount: productPriceWithVariations(product, params.chosenVariations),
+			amount: listPriceAmount,
 			currency: product.price.currency
 		};
-	} else if (product.variations?.length) {
-		throw error(400, 'error matching on variations choice');
+	}
+
+	// Subscription pricing schedule: when a fresh purchase (no prior subscription for this
+	// buyer identity) hits a product with a schedule, price the cart line at phase 1 so cart,
+	// checkout and order totals all agree. Renewals never come through addToCart — they call
+	// createOrder directly, which resolves the phase from the subscription snapshot there.
+	if (product.type === 'subscription' && product.pricingSchedule?.length) {
+		const existingSub = await collections.paidSubscriptions.findOne(
+			{ ...userQuery(params.user), productId: product._id },
+			{ projection: { _id: 1 } }
+		);
+		if (!existingSub) {
+			const phase = product.pricingSchedule[0];
+			params.customPrice = {
+				amount: phase.priceAmount,
+				currency: product.price.currency
+			};
+		}
 	}
 
 	if (existingItem && !product.standalone && !product.bookingSpec) {
@@ -191,16 +331,23 @@ export async function addToCartInDb(
 		);
 
 		if (totalQuantityInCart() > max) {
-			throw error(400, `You can only order ${max} of this product`);
+			cartError('MAX_PER_ORDER', `You can only order ${max} of this product`, { max });
 		}
 
 		if (product.type === 'subscription') {
 			existingItem.quantity = 1;
+			if (params.customPrice) {
+				existingItem.customPrice = params.customPrice;
+			}
 		}
 		existingItem.reservedUntil = addMinutes(new Date(), runtimeConfig.reserveStockInMinutes);
 	} else {
-		if (totalQuantityInCart() + quantity > availableAmount) {
-			throw error(400, `You can only order ${availableAmount} of this product`);
+		const max = Math.min(
+			product.maxQuantityPerOrder || DEFAULT_MAX_QUANTITY_PER_ORDER,
+			availableAmount
+		);
+		if (totalQuantityInCart() + quantity > max) {
+			cartError('MAX_PER_ORDER', `You can only order ${max} of this product`, { max });
 		}
 		cart.items.push({
 			_id: crypto.randomUUID(),
@@ -218,7 +365,10 @@ export async function addToCartInDb(
 				product.bookingSpec && {
 					booking: {
 						start: params.booking.time,
-						end: addMinutes(params.booking.time, params.booking.durationMinutes)
+						end: params.booking.bookedDates?.length
+							? addDays(params.booking.bookedDates[params.booking.bookedDates.length - 1], 1)
+							: addMinutes(params.booking.time, params.booking.durationMinutes),
+						...(params.booking.bookedDates?.length && { bookedDates: params.booking.bookedDates })
 					}
 				})
 		});
@@ -260,21 +410,16 @@ export async function removeFromCartInDb(
 		totalQuantity?: boolean;
 		depositPercentage?: number;
 		lineId?: string;
+		cart?: Cart;
 	}
 ) {
 	if (quantity < 0) {
 		throw new TypeError('Quantity cannot be negative');
 	}
 
-	const cart = await getCartFromDb(params);
+	const cart = params.cart ?? (await getCartFromDb(params));
 
-	const item = cart.items.find(
-		(i) =>
-			i.productId === product._id &&
-			(params.lineId
-				? i._id === params.lineId
-				: (params.depositPercentage ?? undefined) === (i.depositPercentage ?? undefined))
-	);
+	const item = findItemInCart(cart, product._id, params.lineId, params.depositPercentage);
 
 	if (!item) {
 		return cart;
@@ -287,6 +432,7 @@ export async function removeFromCartInDb(
 	item.quantity = Math.min(
 		availableAmount,
 		newQty,
+		item.quantity,
 		product.maxQuantityPerOrder || DEFAULT_MAX_QUANTITY_PER_ORDER
 	);
 
@@ -311,7 +457,7 @@ async function computeAvailableAmount(product: Product, cart: Cart): Promise<num
 	return !product.stock
 		? Infinity
 		: product.stock.total -
-				(await amountOfProductReserved(product._id, {
+				(await amountOfStockReserved(product.stockReference?.productId || product._id, {
 					exclude: {
 						sessionId: cart.user.sessionId,
 						npub: cart.user.npub
@@ -322,7 +468,7 @@ async function computeAvailableAmount(product: Product, cart: Cart): Promise<num
 export async function checkCartItems(
 	items: Array<{
 		quantity: number;
-		product: Pick<Product, 'stock' | '_id' | 'name' | 'maxQuantityPerOrder'>;
+		product: Pick<Product, 'stock' | '_id' | 'name' | 'maxQuantityPerOrder' | 'stockReference'>;
 	}>,
 	opts?: {
 		user?: UserIdentifier;
@@ -339,9 +485,11 @@ export async function checkCartItems(
 
 	for (const productId of Object.keys(qtyPerItem)) {
 		const product = productById[productId];
-		const available = product.stock
-			? product.stock.total - (await amountOfProductReserved(productId, { exclude: opts?.user }))
-			: Infinity;
+		const productStockAlreadyReserved = await amountOfStockReserved(
+			product.stockReference?.productId || productId,
+			{ exclude: opts?.user }
+		);
+		const available = product.stock ? product.stock.total - productStockAlreadyReserved : Infinity;
 		if (product.stock && qtyPerItem[productId] > available) {
 			if (!available) {
 				throw error(400, 'Product is out of stock: ' + product.name);
@@ -362,4 +510,8 @@ export async function checkCartItems(
 			);
 		}
 	}
+}
+
+export async function removeUserCarts(user: UserIdentifier) {
+	await collections.carts.deleteMany({ user });
 }

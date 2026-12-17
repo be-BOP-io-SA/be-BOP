@@ -9,6 +9,8 @@
 	import IconTrash from '$lib/components/icons/IconTrash.svelte';
 	import { enhance } from '$app/forms';
 	import { useI18n } from '$lib/i18n';
+	import NotificationAddressInput from '$lib/components/NotificationAddressInput.svelte';
+	import { contactModesOrEmail } from '$lib/types/ContactMode';
 
 	const { t } = useI18n();
 
@@ -18,17 +20,12 @@
 
 <div class="max-w-3xl mx-auto p-6 flex flex-col gap-4">
 	{#if form?.error || data?.error}
-		<p class="text-red-500">{form?.error || data?.error}</p>
+		<p class="text-red-500">{t('login.error.' + (form?.error || data?.error))}</p>
 	{/if}
 	<h2 class="text-2xl">{t('login.session.title')}</h2>
 	<ul class="list-disc ml-4">
 		{#if data.userId}
-			<li class="flex gap-2 items-center">
-				{t('login.session.userId', { userId: data.userId })}
-				<form action="?/clearUserId" class="contents" use:enhance method="post">
-					<button class="text-red-500 hover:underline"><IconTrash /></button>
-				</form>
-			</li>
+			<li>{t('login.session.userId', { userId: data.userId })}</li>
 		{/if}
 		{#if data.email && !data.emailFromSso}
 			<li class="flex gap-2 items-center break-words break-all">
@@ -58,7 +55,7 @@
 	</ul>
 	{#if !data.emailToLogin && !data.npubToLogin}
 		<p>{t('login.session.identityPrefill')}</p>
-		<div class="flex gap-4">
+		<div class="flex flex-col items-center sm:flex-row sm:items-start gap-4">
 			<a class="btn body-mainCTA min-h-[2em] h-auto" href="/identity">{t('login.cta.identity')}</a>
 			{#if data.email || data.npub || data.sso?.length}
 				<a class="btn body-mainCTA min-h-[2em] h-auto" href="/orders">{t('login.cta.orders')}</a>
@@ -71,7 +68,12 @@
 		</div>
 	{/if}
 	{#if data.emailToLogin || data.npubToLogin}
-		<form method="post" action="?/validate&token={$page.url.searchParams.get('token')}">
+		<form
+			method="post"
+			action="?/validate&token={$page.url.searchParams.get('token')}&next={encodeURIComponent(
+				data.next
+			)}"
+		>
 			<button class="btn btn-blue text-white break-words break-all h-auto">
 				{t('login.cta.authenticateAs', { as: data.emailToLogin || data.npubToLogin })}
 			</button>
@@ -80,18 +82,11 @@
 		<h2 class="text-2xl">{t('login.authenticate.title')}</h2>
 		<p>{t('login.authenticate.disclaimer')}</p>
 		<form method="post" class="flex flex-col gap-4" action="?/sendLink">
-			<label class="form-label body-secondaryText">
-				{t('login.authenticate.inputLabel')}
-				<input
-					class="form-input"
-					type="text"
-					name="address"
-					placeholder="test@example.com"
-					required
-					pattern="^(?!nsec).*"
-					title={t('login.nsecBlockTitle')}
-				/>
-			</label>
+			<NotificationAddressInput
+				class="form-label body-secondaryText"
+				modes={contactModesOrEmail(data.availableContactModes)}
+				required
+			/>
 			{#if form?.successUser}
 				<p class="text-green-500">{t('login.willReceiveSessionLink')}</p>
 			{/if}

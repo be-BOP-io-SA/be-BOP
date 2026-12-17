@@ -10,7 +10,10 @@ import type { TagType } from '$lib/types/Picture';
 import { adminPrefix } from '$lib/server/admin';
 import { zodSlug } from '$lib/server/zod';
 
-export const load = async () => {};
+export const load = async () => {
+	const families = await collections.tagFamilies.find({}).sort({ order: 1 }).toArray();
+	return { families };
+};
 
 export const actions: Actions = {
 	default: async ({ request }) => {
@@ -25,10 +28,11 @@ export const actions: Actions = {
 				name: z.string().trim().min(1).max(MAX_NAME_LIMIT),
 				content: z.string().trim().max(10_000),
 				shortContent: z.string().trim().max(1_000),
-				family: z.enum(['creators', 'events', 'retailers', 'temporal']),
+				family: z.string().optional(),
 				widgetUseOnly: z.boolean({ coerce: true }).default(false),
 				productTagging: z.boolean({ coerce: true }).default(false),
 				useLightDark: z.boolean({ coerce: true }).default(false),
+				reportingFilter: z.boolean({ coerce: true }).default(false),
 				title: z.string(),
 				subtitle: z.string(),
 				mainPictureId: z.string().trim().max(500),
@@ -88,6 +92,8 @@ export const actions: Actions = {
 			widgetUseOnly: parsed.widgetUseOnly,
 			productTagging: parsed.productTagging,
 			useLightDark: parsed.useLightDark,
+			reportingFilter: parsed.reportingFilter,
+			printReceiptFilter: false,
 			cta: parsed.cta?.filter((ctaLink) => ctaLink.label && ctaLink.href),
 			menu: parsed.menu?.filter((menuLink) => menuLink.label && menuLink.href)
 		});

@@ -33,13 +33,25 @@ export const actions = {
 				disableZoomProductPicture: z.boolean({ coerce: true }),
 				viewportFor: z.enum(['no-one', 'employee', 'visitors', 'everyone']).optional(),
 				hideCmsZonesOnMobile: z.boolean({ coerce: true }),
+				displayFullWidthHeader: z.boolean({ coerce: true }),
+				displayFullWidthNavbar: z.boolean({ coerce: true }),
+				displayFullWidthFooter: z.boolean({ coerce: true }),
+				displayFullWidthProductPages: z.boolean({ coerce: true }),
+				displayFullWidthCmsPages: z.boolean({ coerce: true }),
+				mergeMobileMenus: z.boolean({ coerce: true }),
 				visitorDarkLightMode: z.enum(['light', 'dark', 'system']),
 				employeeDarkLightMode: z.enum(['light', 'dark', 'system'])
 			})
 			.parse(json);
 
 		for (const linkKey of ['topbarLinks', 'navbarLinks', 'footerLinks'] as const) {
-			res[linkKey] = res[linkKey]?.filter((item) => item.href && item.label) ?? [];
+			// Drop blank rows, then stamp a stable id on every link — preserve an existing id,
+			// generate one for newly-added links (empty id from the form). Link translations key
+			// off this id, so it must survive edits/reordering.
+			res[linkKey] =
+				res[linkKey]
+					?.filter((item) => item.href && item.label)
+					.map((item) => ({ ...item, id: item.id || crypto.randomUUID() })) ?? [];
 		}
 		res.socialNetworkIcons = res.socialNetworkIcons?.filter(
 			(item) => item.href && item.svg && item.name

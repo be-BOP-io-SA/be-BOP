@@ -1,11 +1,12 @@
 import { collections } from '$lib/server/database';
+import { cancelPayment } from '$lib/server/orders';
 import { error } from '@sveltejs/kit';
 import { actions as adminOrderActions } from '../../../../../admin[[hash=admin_hash]]/order/[id]/payment/[paymentId]/+page.server';
 import { adminPrefix } from '$lib/server/admin';
 import { isAllowedOnPage } from '$lib/types/Role';
-import { Order } from '$lib/types/Order';
+import type { Order } from '$lib/types/Order';
 
-function throwIfPosAccountCannotManageOrder(
+function throwIfPosAccountCannotManagePayment(
 	order: Order | null,
 	paymentId: string,
 	user?: App.Locals['user']
@@ -14,8 +15,9 @@ function throwIfPosAccountCannotManageOrder(
 		return;
 	}
 	if (!order.user.userId?.equals(user?._id ?? '')) {
+		// A role the account points at but that no longer exists grants nothing, not everything.
 		if (
-			user?.role &&
+			!user?.role ||
 			!isAllowedOnPage(
 				user.role,
 				`${adminPrefix()}/order/${order._id}/payment/${paymentId}`,
@@ -31,7 +33,7 @@ export const actions = {
 	confirm: async (event) => {
 		const { id, paymentId } = event.params;
 		const order = await collections.orders.findOne({ _id: id });
-		throwIfPosAccountCannotManageOrder(order, paymentId, event.locals.user);
+		throwIfPosAccountCannotManagePayment(order, paymentId, event.locals.user);
 		const confirm = adminOrderActions.confirm;
 		// @ts-expect-error different route but compatible
 		return confirm(event);
@@ -40,16 +42,21 @@ export const actions = {
 	cancel: async (event) => {
 		const { id, paymentId } = event.params;
 		const order = await collections.orders.findOne({ _id: id });
-		throwIfPosAccountCannotManageOrder(order, paymentId, event.locals.user);
-		const cancel = adminOrderActions.cancel;
-		// @ts-expect-error different route but compatible
-		return cancel(event);
+		throwIfPosAccountCannotManagePayment(order, paymentId, event.locals.user);
+
+		const redirectUrl = order?.orderTabSlug
+			? order.splitMode
+				? `/pos/touch/tab/${order.orderTabSlug}/split?mode=${order.splitMode}`
+				: `/pos/touch/tab/${order.orderTabSlug}`
+			: event.request.headers.get('referer') || '/pos';
+
+		return cancelPayment(event.params, redirectUrl);
 	},
 
 	cancelTapToPay: async (event) => {
 		const { id, paymentId } = event.params;
 		const order = await collections.orders.findOne({ _id: id });
-		throwIfPosAccountCannotManageOrder(order, paymentId, event.locals.user);
+		throwIfPosAccountCannotManagePayment(order, paymentId, event.locals.user);
 		const cancelTapToPay = adminOrderActions.cancelTapToPay;
 		// @ts-expect-error different route but compatible
 		return cancelTapToPay(event);
@@ -58,7 +65,7 @@ export const actions = {
 	tapToPay: async (event) => {
 		const { id, paymentId } = event.params;
 		const order = await collections.orders.findOne({ _id: id });
-		throwIfPosAccountCannotManageOrder(order, paymentId, event.locals.user);
+		throwIfPosAccountCannotManagePayment(order, paymentId, event.locals.user);
 		const tapToPay = adminOrderActions.tapToPay;
 		// @ts-expect-error different route but compatible
 		return tapToPay(event);
@@ -67,7 +74,7 @@ export const actions = {
 	updatePaymentDetail: async (event) => {
 		const { id, paymentId } = event.params;
 		const order = await collections.orders.findOne({ _id: id });
-		throwIfPosAccountCannotManageOrder(order, paymentId, event.locals.user);
+		throwIfPosAccountCannotManagePayment(order, paymentId, event.locals.user);
 		const updatePaymentDetail = adminOrderActions.updatePaymentDetail;
 		// @ts-expect-error different route but compatible
 		return updatePaymentDetail(event);

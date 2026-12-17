@@ -10,9 +10,13 @@
 		subMonths,
 		addMonths,
 		isSameDay,
-		addMinutes
+		addMinutes,
+		startOfDay,
+		differenceInDays,
+		isWithinInterval
 	} from 'date-fns';
 	import type { ScheduleEvent, Schedule } from '$lib/types/Schedule';
+	import { safeHref } from '$lib/utils/safeUrl';
 	import { useI18n } from '$lib/i18n';
 	import { upperFirst } from '$lib/utils/upperFirst';
 	import IconRssFeed from '../icons/IconRssFeed.svelte';
@@ -25,7 +29,14 @@
 	>;
 	let className = '';
 	export let isDayDisabled: (date: Date) => boolean = () => false;
-	export let selectedDate = new Date();
+	// Type is nullable so consumers that need a "nothing preselected" state can pass `null`
+	// explicitly (booking product page). Default stays `new Date()` so other consumers — notably
+	// the public ScheduleWidget calendar display — keep their "today preselected" behaviour
+	// without needing to bind the prop.
+	export let selectedDate: Date | null = new Date();
+	export let rangeMode = false;
+	export let selectedEndDate: Date | null = null;
+	export let maxRangeDays = 0;
 	export { className as class };
 
 	const { t, locale } = useI18n();
@@ -33,6 +44,24 @@
 	let currentDate = new Date();
 	let days: Date[] = [];
 	let weekDays: string[] = [];
+
+	// Keep the displayed month in sync with the externally-controlled `selectedDate`. Without
+	// this, a preselection in another month (or a click on a spillover day at the grid edge)
+	// would stay on the original page with the selection rendered as a greyed "other-month"
+	// cell — confusing the customer and hiding any selection that falls on a month that has
+	// no spillover at the page edges.
+	let prevSelectedDate: Date | null = null;
+	$: if (selectedDate !== prevSelectedDate) {
+		prevSelectedDate = selectedDate;
+		if (
+			selectedDate &&
+			(selectedDate.getMonth() !== currentDate.getMonth() ||
+				selectedDate.getFullYear() !== currentDate.getFullYear())
+		) {
+			currentDate = startOfMonth(selectedDate);
+			generateCalendar();
+		}
+	}
 
 	let scheduleEventByDay: Record<string, ScheduleEvent[]> = {};
 	for (const event of schedule.events) {
@@ -94,8 +123,34 @@
 	}
 
 	function selectDate(date: Date) {
-		selectedDate = new Date(date);
+		if (isDayDisabled(date)) {
+			return;
+		}
+
+		const newDate = new Date(date);
+
+		if (!rangeMode || !selectedDate || selectedEndDate || isSameDay(date, selectedDate)) {
+			selectedDate = newDate;
+			selectedEndDate = null;
+			return;
+		}
+
+		if (maxRangeDays > 0 && Math.abs(differenceInDays(date, selectedDate)) + 1 > maxRangeDays) {
+			return;
+		}
+
+		[selectedDate, selectedEndDate] =
+			date < selectedDate ? [newDate, new Date(selectedDate)] : [selectedDate, newDate];
 	}
+
+	const isInRange = (day: Date) =>
+		rangeMode &&
+		selectedDate &&
+		selectedEndDate &&
+		isWithinInterval(startOfDay(day), {
+			start: startOfDay(selectedDate),
+			end: startOfDay(selectedEndDate)
+		});
 
 	onMount(() => {
 		generateCalendar();
@@ -113,7 +168,9 @@
 		</a>
 	</div>
 {/if}
-<div class="max-w-md mx-auto p-4 eventCalendar eventCalendar-main shadow-md rounded-lg {className}">
+<div
+	class="max-w-md mx-auto p-4 eventCalendar eventCalendar-main shadow-md rounded-lg min-w-[340px] min-h-[400px] {className}"
+>
 	<div class="flex items-center justify-between mb-4">
 		<button on:click={prevMonth} type="button" class="py-2 eventCalendar-navCTA btn rounded-full"
 			>&lt;</button
@@ -137,17 +194,27 @@
 
 	<div class="grid grid-cols-7 text-center mt-1">
 		{#each days as day}
+			{@const disabled = isDayDisabled(day)}
+			{@const inRange = isInRange(day)}
+			{@const isToday = isSameDay(day, new Date())}
+			{@const isStart = selectedDate && isSameDay(day, selectedDate)}
+			{@const isEnd = rangeMode && selectedEndDate && isSameDay(day, selectedEndDate)}
+			{@const isOtherMonth = day.getMonth() !== currentDate.getMonth()}
+			{@const customColorEvents = hasCustomColorEvents(day)}
 			<button
 				type="button"
 				on:click={() => selectDate(day)}
+				{disabled}
 				class="p-2 m-1 rounded-full
-					{isSameDay(day, new Date()) ? 'eventCalendar-currentDate font-bold' : ''}
+					{isToday ? 'eventCalendar-currentDate font-bold' : ''}
 					{isEventDay(day) ? 'eventCalendar-hasEvent font-bold' : ''}
-					{selectedDate && isSameDay(day, selectedDate) ? ' ring-2 ring-black' : ''}
-					{format(day, 'M') !== format(currentDate, 'M') || isDayDisabled(day) ? ' text-gray-400' : ''}"
-				style="background-color:{!!hasCustomColorEvents(day) &&
-				hasCustomColorEvents(day).length === 1
-					? hasCustomColorEvents(day)[0].calendarColor
+					{isStart || isEnd ? 'ring-2 ring-black' : ''}
+					{inRange ? (disabled ? 'bg-gray-100' : 'bg-blue-100') : ''}
+					{disabled ? 'text-gray-300' : isOtherMonth ? 'text-gray-500' : ''}
+					{inRange && disabled ? 'text-gray-400' : ''}
+					{disabled ? 'cursor-not-allowed' : 'hover:bg-gray-100 cursor-pointer'}"
+				style="background-color:{customColorEvents.length === 1
+					? customColorEvents[0].calendarColor
 					: ''}"
 			>
 				{format(day, 'd')}
@@ -229,16 +296,20 @@
 						})}
 					{/if}
 					{#if event.location?.name}
-						- <a href={event.location.link} target="_blank" class="body-hyperlink underline">📍</a>
+						- <a
+							href={safeHref(event.location.link)}
+							target="_blank"
+							class="body-hyperlink underline">📍</a
+						>
 					{/if}
 					{#if event.url}
-						<a title={t('schedule.moreInfo')} href={event.url} target="_blank">ℹ️</a>
+						<a title={t('schedule.moreInfo')} href={safeHref(event.url)} target="_blank">ℹ️</a>
 					{/if}
 					<a title="Provide rss feed" href="/schedule/{schedule._id}/rss.xml" target="_blank">
 						<IconRssFeed />
 					</a>
 					<IcsExport {event} pastEventDelay={schedule.pastEventDelay} />
-					{#if event.rsvp?.target && event.endsAt && event.endsAt > new Date()}
+					{#if event.rsvp && event.endsAt && event.endsAt > new Date()}
 						<a href="/schedule/{schedule._id}/rsvp/{event.slug}" target="_blank" title="rsvp option"
 							>🙋</a
 						>

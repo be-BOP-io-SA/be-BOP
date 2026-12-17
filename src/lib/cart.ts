@@ -1,10 +1,11 @@
 import { currencies } from '$lib/stores/currencies';
-import { fixCurrencyRounding } from '$lib/utils/fixCurrencyRounding';
+import { fixCurrencyRounding, roundDownToCurrency } from '$lib/utils/fixCurrencyRounding';
 import { sum } from '$lib/utils/sum';
 import { sumCurrency } from '$lib/utils/sumCurrency';
 import { toCurrency } from '$lib/utils/toCurrency';
 import type { RuntimeConfig } from './server/runtime-config';
-import { vatRate, type CountryAlpha2 } from './types/Country';
+import { type CountryAlpha2 } from './types/Country';
+import { computeVatRate, extractVat } from './utils/vat';
 import { UNDERLYING_CURRENCY, type Currency } from './types/Currency';
 import type { DiscountType, Price } from './types/Order';
 import type { Product } from './types/Product';
@@ -12,21 +13,23 @@ import { differenceInMinutes } from 'date-fns';
 import type { ObjectId } from 'mongodb';
 import { get } from 'svelte/store';
 
-type ItemForPriceInfo = {
-	booking?: { start: Date; end: Date };
+export type ProductForPriceInfo = {
+	// The id is optional here, so we can compute prices for “products” that are
+	// not in the database (e.g. delivery fees)
+	_id?: string;
+	shipping: boolean;
+	price: Price;
+	vatProfileId?: string | ObjectId;
+	bookingSpec?: { slotMinutes: number };
+};
+
+export type ItemForPriceInfo = {
+	booking?: { start: Date; end: Date; bookedDates?: Date[] };
 	customPrice?: Price;
 	depositPercentage?: number;
 	discountPercentage?: number;
 	freeProductSources?: { subscriptionId: string; quantity: number }[];
-	product: {
-		// The id is optional here, so we can compute prices for “products” that are
-		// not in the database (e.g. delivery fees)
-		_id?: string;
-		shipping: boolean;
-		price: Price;
-		vatProfileId?: string | ObjectId;
-		bookingSpec?: { slotMinutes: number };
-	};
+	product: ProductForPriceInfo;
 	quantity: number;
 };
 
@@ -51,24 +54,21 @@ export function priceToBillForItem(
 			throw new Error('Item is a booking slot, but product is missing booking spec.');
 		}
 		unitsToAccount =
+			item.booking.bookedDates?.length ??
 			differenceInMinutes(item.booking.end, item.booking.start) /
-			item.product.bookingSpec.slotMinutes;
+				item.product.bookingSpec.slotMinutes;
 	} else {
 		unitsToAccount = item.quantity;
 	}
 	const unitsToBill = Math.max(unitsToAccount - params.freeUnits, 0);
 	const discountFactor = (item.discountPercentage ?? 0) / 100;
 	const basePrice = item.customPrice || item.product.price;
-	const amountWithoutDiscount = fixCurrencyRounding(
-		basePrice.amount * unitsToBill,
-		basePrice.currency
-	);
+	// Don't round the amount without VAT - preserve storage precision (4 decimals)
+	const amountWithoutDiscount = basePrice.amount * unitsToBill;
 	// The amount to bill is computed independentlly from the amount without
 	// discount because we don't want to use a rounded amount.
-	const amountToBill = fixCurrencyRounding(
-		basePrice.amount * unitsToBill * (1 - discountFactor),
-		basePrice.currency
-	);
+	const amountToBill = basePrice.amount * unitsToBill * (1 - discountFactor);
+
 	return {
 		amount: amountToBill,
 		amountWithoutDiscount,
@@ -91,9 +91,6 @@ function computeCartPrice(
 	const amounts = [];
 	const partialAmounts = [];
 	const perItem = [];
-	if (params.deliveryFees) {
-		amounts.push({ amount: params.deliveryFees.amount, currency: params.deliveryFees.currency });
-	}
 	for (const item of items) {
 		let priceToBill;
 		if (item.product._id) {
@@ -111,6 +108,13 @@ function computeCartPrice(
 		partialAmounts.push({ amount: amount * depositFactor, currency });
 		perItem.push(priceToBill);
 	}
+	if (params.deliveryFees) {
+		amounts.push({ amount: params.deliveryFees.amount, currency: params.deliveryFees.currency });
+		partialAmounts.push({
+			amount: params.deliveryFees.amount,
+			currency: params.deliveryFees.currency
+		});
+	}
 	return {
 		cart: {
 			currency: UNDERLYING_CURRENCY,
@@ -127,7 +131,7 @@ function computeVatForItem(
 	params: {
 		bebopCountry: CountryAlpha2 | undefined;
 		freeUnits?: number;
-		isPhysicalVatExempted: boolean;
+		vatExemptedOutsideSellerCountry: boolean;
 		userCountry: CountryAlpha2 | undefined;
 		vatExempted: boolean;
 		vatProfiles: Array<{
@@ -137,7 +141,7 @@ function computeVatForItem(
 		vatSingleCountry: boolean;
 	}
 ) {
-	if (params.vatExempted || (item.product.shipping && params.isPhysicalVatExempted)) {
+	if (params.vatExempted || (item.product.shipping && params.vatExemptedOutsideSellerCountry)) {
 		return undefined;
 	}
 	const country = params.vatSingleCountry
@@ -146,19 +150,26 @@ function computeVatForItem(
 	if (!country) {
 		return undefined;
 	}
-	const vatProfile = item.product.vatProfileId
-		? params.vatProfiles.find(
-				(profile) => profile._id.toString() === item.product.vatProfileId?.toString()
-		  )
-		: undefined;
+	const rate = computeVatRate({
+		productVatProfileId: item.product.vatProfileId,
+		vatProfiles: params.vatProfiles,
+		bebopCountry: params.bebopCountry,
+		userCountry: params.userCountry,
+		vatSingleCountry: params.vatSingleCountry,
+		// Exempt orders returned above
+		vatExempted: false
+	});
 	const freeUnits = params.freeUnits ?? 0;
-	const rate = vatProfile?.rates[country] ?? vatRate(country);
 	const { amount: amountToBill, currency, usedFreeUnits } = priceToBillForItem(item, { freeUnits });
 	const toDepositFactor = (item.depositPercentage ?? 100) / 100;
-	const partialPrice = fixCurrencyRounding(amountToBill * toDepositFactor, currency);
+	// Don't round partialPrice - preserve precision for VAT calculation
+	const partialPrice = amountToBill * toDepositFactor;
 	const vatFactor = rate / 100;
-	const vat = fixCurrencyRounding(amountToBill * vatFactor, currency);
-	const partialVat = fixCurrencyRounding(partialPrice * vatFactor, currency);
+
+	// Don't round VAT - preserve precision for final calculation
+	const vat = amountToBill * vatFactor;
+	const partialVat = partialPrice * vatFactor;
+
 	return {
 		price: { amount: vat, currency },
 		partialPrice: {
@@ -176,7 +187,7 @@ function vatForCart(
 	params: {
 		bebopCountry: CountryAlpha2 | undefined;
 		freeUnits?: Record<string, number>;
-		isPhysicalVatExempted: boolean;
+		vatExemptedOutsideSellerCountry: boolean;
 		usePartialPrice?: boolean;
 		userCountry: CountryAlpha2 | undefined;
 		vatExempted: boolean;
@@ -229,18 +240,137 @@ export type CartPriceInfo = {
 	vatRates: number[];
 };
 
+export type CartDiscount = {
+	type: DiscountType;
+	amount: number;
+};
+
+/**
+ * Ensures that a discount is within the bounds of the cart total.
+ *
+ * @param discount
+ * @param cartTotal the max amount when the discount type is "fiat"
+ */
+function ensureDiscountWithinBounds(discount: CartDiscount, cartTotal: number): CartDiscount {
+	switch (discount.type) {
+		case 'fiat':
+			return {
+				type: discount.type,
+				amount: Math.max(Math.min(discount.amount, cartTotal), 0)
+			};
+		case 'percentage':
+			return {
+				type: discount.type,
+				amount: Math.max(Math.min(discount.amount, 100), 0)
+			};
+		default:
+			discount.type satisfies never;
+			throw new Error(`Invalid discount type: ${discount.type}`);
+	}
+}
+
+/** Resolve delivery fees as a VAT-excluded (HT) Price, back-extracting from TTC if needed. */
+function computeDeliveryFeesHt(params: {
+	deliveryFees: Price;
+	deliveryFeesVatProfileId?: string | null;
+	deliveryFeesVatIncluded?: boolean;
+	bebopCountry: CountryAlpha2 | undefined;
+	userCountry: CountryAlpha2 | undefined;
+	vatSingleCountry: boolean;
+	vatExempted: boolean;
+	vatProfiles: Array<{
+		_id: string | ObjectId;
+		rates: Partial<Record<CountryAlpha2, number>>;
+	}>;
+}): Price {
+	if (!params.deliveryFeesVatIncluded) {
+		return params.deliveryFees;
+	}
+	const rate = computeVatRate({
+		productVatProfileId: params.deliveryFeesVatProfileId ?? undefined,
+		vatProfiles: params.vatProfiles,
+		bebopCountry: params.bebopCountry,
+		userCountry: params.userCountry,
+		vatSingleCountry: params.vatSingleCountry,
+		vatExempted: params.vatExempted
+	});
+	return {
+		amount: extractVat(params.deliveryFees.amount, rate),
+		currency: params.deliveryFees.currency
+	};
+}
+
+/** Percentage discounts round DOWN — a smaller-than-stated discount can be illegal. */
+function applyCartDiscount(params: {
+	discount: CartDiscount;
+	totalPriceWithVat: number;
+	partialPriceWithVat: number;
+}): { totalPriceWithVat: number; partialPriceWithVat: number; discountAmount: number } {
+	const discount = ensureDiscountWithinBounds(params.discount, params.totalPriceWithVat);
+	const oldTotalPriceWithVat = params.totalPriceWithVat;
+	let totalPriceWithVat: number;
+	if (discount.type === 'percentage') {
+		const main = get(currencies).main;
+		const totalInMain = toCurrency(
+			main,
+			Math.max((oldTotalPriceWithVat * (100 - discount.amount)) / 100, 0),
+			UNDERLYING_CURRENCY
+		);
+		totalPriceWithVat = toCurrency(
+			UNDERLYING_CURRENCY,
+			roundDownToCurrency(totalInMain, main),
+			main
+		);
+	} else {
+		totalPriceWithVat = Math.max(
+			sumCurrency(UNDERLYING_CURRENCY, [
+				{ amount: oldTotalPriceWithVat, currency: UNDERLYING_CURRENCY },
+				{ amount: -discount.amount, currency: get(currencies).main }
+			]),
+			0
+		);
+	}
+	const discountAmount = oldTotalPriceWithVat - totalPriceWithVat;
+	let partialPriceWithVat = params.partialPriceWithVat;
+	if (discountAmount) {
+		partialPriceWithVat = fixCurrencyRounding(
+			Math.max(
+				partialPriceWithVat - (discountAmount * partialPriceWithVat) / oldTotalPriceWithVat,
+				0
+			),
+			UNDERLYING_CURRENCY
+		);
+	}
+	return { totalPriceWithVat, partialPriceWithVat, discountAmount };
+}
+
+/**
+ * Computes different prices for cart-like objects.
+ *
+ * @param items
+ * @param params Please mind the following notes:
+ *        - If the specified discount is out of bounds, it will be adjusted to the nearest valid value.
+ * @returns
+ */
 export function computePriceInfo(
 	items: Array<ItemForPriceInfo>,
 	params: {
 		bebopCountry: CountryAlpha2 | undefined;
 		deliveryFees: Price;
-		discount?: {
-			amount: number;
-			type: DiscountType;
-		} | null;
+		/** null = shop standard VAT; otherwise a VAT profile id (hex ObjectId string). */
+		deliveryFeesVatProfileId?: string | null;
+		/** true = `deliveryFees.amount` is VAT-included (TTC). */
+		deliveryFeesVatIncluded?: boolean;
+		discount?: CartDiscount;
 		freeProductUnits: Record<string, number>;
 		userCountry: CountryAlpha2 | undefined;
+		/** The shop has VAT disabled ("Disable VAT for my be-BOP"). */
 		vatExempted: boolean;
+		/**
+		 * This one order is VAT free (ticked by the seller), in a shop that otherwise charges VAT.
+		 * Unlike the shop setting, it does not change what the delivery fee is worth.
+		 */
+		vatFreeOrder?: boolean;
 		vatNullOutsideSellerCountry: boolean;
 		vatSingleCountry: boolean;
 		vatProfiles: Array<{
@@ -250,25 +380,46 @@ export function computePriceInfo(
 	}
 ): CartPriceInfo {
 	const freeUnits = params.freeProductUnits;
-	const isPhysicalVatExempted =
+	const vatExempted = params.vatExempted || !!params.vatFreeOrder;
+	const vatExemptedOutsideSellerCountry =
 		params.vatNullOutsideSellerCountry && params.bebopCountry !== params.userCountry;
 	const singleVatCountry = params.vatSingleCountry && !!params.bebopCountry;
-	const cartPrice = computeCartPrice(items, {
+
+	// Resolve HT before computeCartPrice so subtotal and VAT use the same base.
+	const deliveryFeesHt = computeDeliveryFeesHt({
 		deliveryFees: params.deliveryFees,
+		deliveryFeesVatProfileId: params.deliveryFeesVatProfileId,
+		deliveryFeesVatIncluded: params.deliveryFeesVatIncluded,
+		bebopCountry: params.bebopCountry,
+		userCountry: params.userCountry,
+		vatSingleCountry: params.vatSingleCountry,
+		// Only a shop without VAT bills a VAT-included fee as entered: it has no VAT to take out.
+		// A shop that charges VAT keeps taking it out, then leaves it off an exempt order.
+		vatExempted: params.vatExempted,
+		vatProfiles: params.vatProfiles
+	});
+
+	const cartPrice = computeCartPrice(items, {
+		deliveryFees: deliveryFeesHt,
 		freeUnits
 	});
 	const { partialAmount: partialPrice, totalAmount: totalPrice } = cartPrice.cart;
 	const cartVat = vatForCart(items, {
 		...params,
+		vatExempted,
 		freeUnits,
-		isPhysicalVatExempted
+		vatExemptedOutsideSellerCountry
 	});
 	const deliveryFeeVat = computeVatForItem(
 		{
-			product: { shipping: true, price: params.deliveryFees },
+			product: {
+				shipping: true,
+				price: deliveryFeesHt,
+				vatProfileId: params.deliveryFeesVatProfileId ?? undefined
+			},
 			quantity: 1
 		},
-		{ ...params, freeUnits: 0, isPhysicalVatExempted }
+		{ ...params, vatExempted, freeUnits: 0, vatExemptedOutsideSellerCountry }
 	);
 
 	const partialVat = sumCurrency(
@@ -285,33 +436,19 @@ export function computePriceInfo(
 	let discountAmount = 0;
 
 	if (params.discount) {
-		const oldTotalPriceWithVat = totalPriceWithVat;
-		if (params.discount.type === 'percentage') {
-			const discount = (totalPriceWithVat * params.discount.amount) / 100;
-			totalPriceWithVat = fixCurrencyRounding(
-				Math.max(totalPriceWithVat - discount, 0),
-				UNDERLYING_CURRENCY
-			);
-		} else {
-			totalPriceWithVat = Math.max(
-				sumCurrency(UNDERLYING_CURRENCY, [
-					{ amount: totalPriceWithVat, currency: UNDERLYING_CURRENCY },
-					{ amount: -params.discount.amount, currency: get(currencies).main }
-				]),
-				0
-			);
-		}
-		discountAmount = oldTotalPriceWithVat - totalPriceWithVat;
-		if (discountAmount) {
-			partialPriceWithVat = fixCurrencyRounding(
-				Math.max(
-					partialPriceWithVat - (discountAmount * partialPriceWithVat) / oldTotalPriceWithVat,
-					0
-				),
-				UNDERLYING_CURRENCY
-			);
-		}
+		const discounted = applyCartDiscount({
+			discount: params.discount,
+			totalPriceWithVat,
+			partialPriceWithVat
+		});
+		totalPriceWithVat = discounted.totalPriceWithVat;
+		partialPriceWithVat = discounted.partialPriceWithVat;
+		discountAmount = discounted.discountAmount;
 	}
+
+	// Round final prices to display precision (2 decimals for fiat)
+	totalPriceWithVat = fixCurrencyRounding(totalPriceWithVat, UNDERLYING_CURRENCY);
+	partialPriceWithVat = fixCurrencyRounding(partialPriceWithVat, UNDERLYING_CURRENCY);
 
 	const vatRates = cartVat.vats.map((vat) => vat?.rate ?? 0);
 	const reducedVat: Array<{
@@ -354,6 +491,12 @@ export function computePriceInfo(
 		}
 	}
 
+	// Round each VAT rate once — never sum line-level rounded values.
+	for (const v of reducedVat) {
+		v.price.amount = fixCurrencyRounding(v.price.amount, v.price.currency);
+		v.partialPrice.amount = fixCurrencyRounding(v.partialPrice.amount, v.partialPrice.currency);
+	}
+
 	return {
 		currency: UNDERLYING_CURRENCY,
 		discount: discountAmount,
@@ -361,7 +504,7 @@ export function computePriceInfo(
 		partialPriceWithVat,
 		partialVat,
 		perItem: cartPrice.perItem,
-		physicalVatAtCustoms: isPhysicalVatExempted,
+		physicalVatAtCustoms: vatExemptedOutsideSellerCountry && !vatExempted,
 		singleVatCountry,
 		totalPrice,
 		totalPriceWithVat,
