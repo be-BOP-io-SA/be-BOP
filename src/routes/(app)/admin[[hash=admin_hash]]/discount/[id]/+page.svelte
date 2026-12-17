@@ -98,6 +98,7 @@
 				type="number"
 				min="1"
 				max="100"
+				step="any"
 				name="percentage"
 				value={data.discount.mode === 'percentage' ? data.discount.percentage : 0}
 				placeholder={t('admin.discount.discountPercentagePlaceholder')}
