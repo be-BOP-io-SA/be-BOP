@@ -28,12 +28,22 @@ let relayPool: RelayPool | null = null;
 let poolRelays: string[] = [];
 
 export async function closeRelayPool() {
+	// Detached first: a relay that never acknowledges the close must not keep the loop below from
+	// reopening the pool, which is what republishes the DM relay list after a change of relays.
+	const pool = relayPool;
+	relayPool = null;
+	poolRelays = [];
+	if (!pool) {
+		return;
+	}
 	try {
-		await relayPool?.close()?.then(() => console.log('Closed Nostr Relay Pool'));
+		await Promise.race([
+			Promise.resolve(pool.close()).then(() => console.log('Closed Nostr Relay Pool')),
+			new Promise((resolve) => setTimeout(resolve, 5_000))
+		]);
 	} catch (err) {
 		console.error(err);
 	}
-	relayPool = null;
 }
 
 async function maintainLock() {
