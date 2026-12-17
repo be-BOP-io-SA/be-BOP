@@ -80,8 +80,9 @@
 				<img class="dark:hidden w-24 h-16 object-contain" src={DEFAULT_LOGO_DARK} alt="" />
 			{/if}
 
-			<div class="text-xl font-bold tracking-widest">{data.brandName}</div>
-			<div class="text-sm font-sans">{data.brandName}</div>
+			{#if !data.hideBrandName}
+				<div class="text-xl font-bold tracking-widest">{data.brandName}</div>
+			{/if}
 		</div>
 
 		<div class="flex items-center space-x-4">
