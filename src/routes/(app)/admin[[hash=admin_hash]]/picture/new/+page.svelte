@@ -34,9 +34,12 @@
 			return;
 		}
 
-		submitting = true;
-		// Need to load here, or for some reason, some inputs disappear afterwards
+		// Read the form before disabling it: the fields of a disabled fieldset are left out.
 		const formData = new FormData(formElement);
+		if (ctiCategorySlug) {
+			formData.set('ctiCategorySlug', ctiCategorySlug);
+		}
+		submitting = true;
 
 		try {
 			let index = 0;
