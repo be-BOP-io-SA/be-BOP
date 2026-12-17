@@ -48,6 +48,7 @@ import type { OrderPaymentStatus } from '$lib/types/Order';
 import type { PaymentMethod, PaymentProcessor } from './payment-methods';
 import { processorConfigDefaults } from '$lib/types/paymentProcessors';
 import { merge } from '$lib/utils/merge';
+import type { CustomerTouchInterface } from '$lib/types/CustomerTouchInterface';
 import { typedEntries } from '$lib/utils/typedEntries';
 import { deepEquals } from '$lib/utils/deep-equals';
 import { deepClone } from '$lib/utils/deep-clone';
@@ -225,6 +226,8 @@ const baseConfig = {
 	mainThemeId: '',
 	sellerIdentity: null as SellerIdentity | null,
 	shopInformation: null as SellerIdentity | null,
+	enableCustomerTouchInterface: false,
+	customerTouchInterface: null as CustomerTouchInterface | null,
 	bitcoinNodeless: {
 		mempoolUrl: 'https://mempool.space',
 		format: 'bip84' as 'bip84' | 'bip48',
