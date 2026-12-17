@@ -121,7 +121,16 @@
 				class="form-checkbox"
 				bind:checked={enableCustomerLogin}
 			/>
-			Enable Customer Touch Interface
+			Ask the customer to log in at the start
+		</label>
+		<label class="checkbox-label">
+			<input
+				type="checkbox"
+				name="hideBrandName"
+				class="form-checkbox"
+				checked={!!data.cti?.hideBrandName}
+			/>
+			Hide the shop name under the logo
 		</label>
 		<label class="form-label">
 			Timeout to submit the verification code through Nostr (in seconds).

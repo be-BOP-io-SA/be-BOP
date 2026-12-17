@@ -1,5 +1,7 @@
 export interface CustomerTouchInterface {
 	enableCustomerLogin: boolean;
+	/** Hides the shop name under the logo, at the top of the screens. */
+	hideBrandName?: boolean;
 	categories?: Array<{
 		cmsSlug: string;
 		isArchived: boolean;
