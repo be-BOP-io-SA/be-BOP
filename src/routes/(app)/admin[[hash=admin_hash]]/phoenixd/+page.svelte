@@ -162,7 +162,7 @@
 		{#each channels as channel}
 			{@const past = isPastFillWarning(channel.fillPercent, channelFillWarningPercent)}
 			<div class="flex flex-col gap-1 max-w-[22rem]">
-				<span class="text-sm break-all" class:text-red-600={past}>
+				<span class="text-sm break-words" class:text-red-600={past}>
 					{t('admin.phoenixd.currentFill', {
 						channel: channel.id,
 						fillPercentage: channel.fillPercent.toLocaleString($locale, {
