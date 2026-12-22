@@ -64,8 +64,7 @@ export async function warnOnAlmostFullChannels(): Promise<void> {
 
 	if (!fullChannels.length) {
 		if (runtimeConfig.phoenixd.capacityWarningSentAt) {
-			runtimeConfig.phoenixd.capacityWarningSentAt = null;
-			await persistConfigElement('phoenixd', runtimeConfig.phoenixd);
+			await setCapacityWarningSentAt(null);
 		}
 		return;
 	}
@@ -79,8 +78,17 @@ export async function warnOnAlmostFullChannels(): Promise<void> {
 			inboundSat: channel.inboundSat.toString()
 		});
 	}
-	runtimeConfig.phoenixd.capacityWarningSentAt = new Date();
-	await persistConfigElement('phoenixd', runtimeConfig.phoenixd);
+	await setCapacityWarningSentAt(new Date());
+}
+
+// Stored first: the change-stream refresh of an earlier write would otherwise copy the stale
+// value back over an in-memory change that is not stored yet.
+async function setCapacityWarningSentAt(sentAt: Date | null): Promise<void> {
+	await persistConfigElement('phoenixd', {
+		...runtimeConfig.phoenixd,
+		capacityWarningSentAt: sentAt
+	});
+	runtimeConfig.phoenixd.capacityWarningSentAt = sentAt;
 }
 
 export async function phoenixdBalance(): Promise<{ balanceSat: number; feeCreditSat: number }> {
