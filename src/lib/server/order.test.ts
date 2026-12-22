@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isHttpError } from '@sveltejs/kit';
 import { cleanDb, createDiscount, createPaidSubscription } from './test-utils';
 import { collections } from './database';
@@ -7,7 +7,9 @@ import {
 	TEST_DIGITAL_PRODUCT,
 	TEST_DIGITAL_PRODUCT_UNLIMITED,
 	TEST_DISCOUNTED_PRODUCT,
-	TEST_SUBSCRIPTION_PRODUCT
+	TEST_PHYSICAL_PRODUCT,
+	TEST_SUBSCRIPTION_PRODUCT,
+	TEST_VARIATION_PRODUCT
 } from './seed/product';
 import {
 	addOrderPayment,
@@ -16,10 +18,11 @@ import {
 	onOrderPayment,
 	onOrderPaymentFailed
 } from './orders';
-import { orderAmountWithNoPaymentsCreated } from '$lib/types/Order';
+import { orderAmountWithNoPaymentsCreated, orderIndividualItemPrice } from '$lib/types/Order';
 import { runtimeConfig } from './runtime-config';
 import type { Product } from '$lib/types/Product';
 import { POS_ROLE_ID } from '$lib/types/User';
+import { toCurrency } from '$lib/utils/toCurrency';
 
 describe('order', () => {
 	beforeEach(async () => {
@@ -28,7 +31,9 @@ describe('order', () => {
 			TEST_DIGITAL_PRODUCT,
 			TEST_DIGITAL_PRODUCT_UNLIMITED,
 			TEST_SUBSCRIPTION_PRODUCT,
-			TEST_DISCOUNTED_PRODUCT
+			TEST_DISCOUNTED_PRODUCT,
+			TEST_PHYSICAL_PRODUCT,
+			TEST_VARIATION_PRODUCT
 		]);
 	});
 
@@ -294,6 +299,148 @@ describe('order', () => {
 		expect(order1?.payments[1].invoice?.number).toBe(3);
 	});
 
+	it('allows onLocation createOrder without shippingAddress for a shippable product', async () => {
+		const orderId = await createOrder(
+			[
+				{
+					product: TEST_PHYSICAL_PRODUCT,
+					quantity: 1
+				}
+			],
+			'point-of-sale',
+			{
+				locale: 'en',
+				user: {
+					sessionId: 'test-session-id',
+					userHasPosOptions: true
+				},
+				shippingAddress: null,
+				onLocation: true,
+				userVatCountry: 'FR'
+			}
+		);
+
+		const order = await collections.orders.findOne({ _id: orderId });
+		expect(order).toBeTruthy();
+		expect(order?.onLocation).toBe(true);
+		expect(order?.shippingAddress).toBeUndefined();
+		expect(order?.items[0]?.product.shipping).toBe(true);
+	});
+
+	it('still requires shippingAddress for shippable products when not onLocation', async () => {
+		await expect(
+			createOrder(
+				[
+					{
+						product: TEST_PHYSICAL_PRODUCT,
+						quantity: 1
+					}
+				],
+				'point-of-sale',
+				{
+					locale: 'en',
+					user: {
+						sessionId: 'test-session-id',
+						userHasPosOptions: true
+					},
+					shippingAddress: null,
+					userVatCountry: 'FR'
+				}
+			)
+		).rejects.toMatchObject({ status: 400, body: { message: 'Shipping address is required' } });
+	});
+
+	describe('variation pricing', () => {
+		function orderPint(customPrice?: { amount: number; currency: 'EUR' }) {
+			return createOrder(
+				[
+					{
+						product: TEST_VARIATION_PRODUCT,
+						quantity: 1,
+						chosenVariations: { Size: 'pint' },
+						...(customPrice && { customPrice })
+					}
+				],
+				'point-of-sale',
+				{
+					locale: 'en',
+					user: { sessionId: 'test-session-id', userHasPosOptions: true },
+					shippingAddress: null,
+					userVatCountry: 'FR'
+				}
+			);
+		}
+
+		/** Test shops do not all count in EUR, so expectations are stated in the main currency. */
+		function inMainCurrency(amountEur: number) {
+			return toCurrency(runtimeConfig.mainCurrency, amountEur, 'EUR');
+		}
+
+		/** The line price every reader computes — invoices, tickets, the API DTOs. */
+		async function linePrice(customPrice?: { amount: number; currency: 'EUR' }) {
+			const order = await collections.orders.findOne({ _id: await orderPint(customPrice) });
+			if (!order) {
+				throw new Error('order not found');
+			}
+			return orderIndividualItemPrice(order.items[0], 'main');
+		}
+
+		it('prices an unpriced line from the chosen variations', async () => {
+			expect(await linePrice()).toBe(inMainCurrency(150));
+		});
+
+		it('keeps the price the caller charged', async () => {
+			// The till rang up 120. Recomputing the catalogue's 150 leaves the line above its own
+			// order: the total is settled before this point and keeps what the caller charged.
+			expect(await linePrice({ amount: 120, currency: 'EUR' })).toBe(inMainCurrency(120));
+		});
+
+		it('still refuses variations that do not match the product', async () => {
+			await expect(
+				createOrder([{ product: TEST_VARIATION_PRODUCT, quantity: 1 }], 'point-of-sale', {
+					locale: 'en',
+					user: { sessionId: 'test-session-id', userHasPosOptions: true },
+					shippingAddress: null,
+					userVatCountry: 'FR'
+				})
+			).rejects.toMatchObject({
+				status: 400,
+				body: { message: 'error matching on variations choice' }
+			});
+		});
+	});
+
+	describe('isBillingAddressMandatory', () => {
+		function counterSale(channel: 'pos-touch' | 'api' | 'web' | undefined) {
+			return createOrder([{ product: TEST_DIGITAL_PRODUCT, quantity: 1 }], 'point-of-sale', {
+				locale: 'en',
+				user: { sessionId: 'test-session-id', userHasPosOptions: true },
+				shippingAddress: null,
+				userVatCountry: 'FR',
+				...(channel && { channel })
+			});
+		}
+
+		beforeEach(() => {
+			runtimeConfig.isBillingAddressMandatory = true;
+		});
+
+		afterEach(() => {
+			runtimeConfig.isBillingAddressMandatory = false;
+		});
+
+		it.each(['pos-touch', 'api'] as const)('does not reach the %s counter', async (channel) => {
+			await expect(counterSale(channel)).resolves.toBeTruthy();
+		});
+
+		it.each(['web', undefined] as const)('still applies to %s', async (channel) => {
+			await expect(counterSale(channel)).rejects.toMatchObject({
+				status: 400,
+				body: { message: 'Missing billing address for deliveryless order' }
+			});
+		});
+	});
+
 	it('should allow free method payment when only item is fully discounted due to an active subscription', async () => {
 		await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, {
 			sessionId: 'test-session-id'
@@ -335,6 +482,125 @@ describe('order', () => {
 		// the marker that makes the second call a no-op must be set exactly once.
 		expect(order?.status).toBe('paid');
 		expect(order?.paidEffectsAppliedAt).toBeInstanceOf(Date);
+	});
+
+	describe('the note of an order discounted because of a subscription', () => {
+		const SUBSCRIPTION_B = { ...TEST_SUBSCRIPTION_PRODUCT, _id: 'test-subscription-b', alias: [] };
+		const SESSION = 'test-session-id';
+
+		/** A member discount on the discounted product, for the subscriptions it names. */
+		async function memberDiscount(subscriptionIds: string[], acceptSubscriptionInCart = true) {
+			await collections.discounts.insertOne({
+				_id: crypto.randomUUID(),
+				name: 'members',
+				productIds: [TEST_DISCOUNTED_PRODUCT._id],
+				subscriptionIds,
+				...(acceptSubscriptionInCart && { acceptSubscriptionInCart }),
+				percentage: 50,
+				mode: 'percentage',
+				wholeCatalog: false,
+				beginsAt: new Date(Date.now() - 86_400_000),
+				endsAt: new Date(Date.now() + 86_400_000),
+				createdAt: new Date(),
+				updatedAt: new Date()
+			});
+		}
+
+		async function orderOf(products: Product[]) {
+			const orderId = await createOrder(
+				products.map((product) => ({ product, quantity: 1 })),
+				'point-of-sale',
+				{
+					locale: 'en',
+					user: { sessionId: SESSION },
+					notifications: { paymentStatus: { npub: 'test-npub' } },
+					userVatCountry: 'FR',
+					shippingAddress: null
+				}
+			);
+			const order = await collections.orders.findOne({ _id: orderId });
+			return {
+				order,
+				note: order?.notes?.find((note) => note.content.startsWith('Discount applied'))?.content
+			};
+		}
+
+		const discountedLine = `${TEST_DISCOUNTED_PRODUCT.name} (${TEST_DISCOUNTED_PRODUCT._id}): 50%`;
+
+		beforeEach(async () => {
+			await collections.products.insertOne(SUBSCRIPTION_B);
+		});
+
+		it('names the subscription the customer already paid, with nothing about this order', async () => {
+			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, { sessionId: SESSION });
+			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id]);
+
+			const { note } = await orderOf([TEST_DISCOUNTED_PRODUCT]);
+
+			expect(note).toBe(
+				`Discount applied: ${discountedLine} because of subscription ${TEST_SUBSCRIPTION_PRODUCT._id}`
+			);
+		});
+
+		it('names the subscription bought in the order, and sells that subscription at full price', async () => {
+			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id]);
+
+			const { order, note } = await orderOf([TEST_SUBSCRIPTION_PRODUCT, TEST_DISCOUNTED_PRODUCT]);
+
+			expect(note).toBe(
+				`Discount applied: ${discountedLine} because of subscription ` +
+					`${TEST_SUBSCRIPTION_PRODUCT._id} (bought in this order)`
+			);
+			expect(order?.items.map((item) => item.discountPercentage)).toEqual([null, 50]);
+		});
+
+		it('names a renewed subscription once, as paid', async () => {
+			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, { sessionId: SESSION });
+			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id]);
+
+			const { note } = await orderOf([TEST_SUBSCRIPTION_PRODUCT, TEST_DISCOUNTED_PRODUCT]);
+
+			expect(note).toBe(
+				`Discount applied: ${discountedLine} because of subscription ${TEST_SUBSCRIPTION_PRODUCT._id}`
+			);
+		});
+
+		it('names a paid subscription and a bought one together, the bought one marked', async () => {
+			await createPaidSubscription(TEST_SUBSCRIPTION_PRODUCT._id, { sessionId: SESSION });
+			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id, SUBSCRIPTION_B._id]);
+
+			const { note } = await orderOf([SUBSCRIPTION_B, TEST_DISCOUNTED_PRODUCT]);
+
+			expect(note).toBe(
+				`Discount applied: ${discountedLine} because of subscription ` +
+					`${TEST_SUBSCRIPTION_PRODUCT._id}, ${SUBSCRIPTION_B._id} (bought in this order)`
+			);
+		});
+
+		it('names two subscriptions bought in the order, each marked', async () => {
+			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id, SUBSCRIPTION_B._id]);
+
+			const { note } = await orderOf([
+				TEST_SUBSCRIPTION_PRODUCT,
+				SUBSCRIPTION_B,
+				TEST_DISCOUNTED_PRODUCT
+			]);
+
+			expect(note).toBe(
+				`Discount applied: ${discountedLine} because of subscription ` +
+					`${TEST_SUBSCRIPTION_PRODUCT._id} (bought in this order), ` +
+					`${SUBSCRIPTION_B._id} (bought in this order)`
+			);
+		});
+
+		it('gives no discount and no note when the discount does not accept a subscription in the cart', async () => {
+			await memberDiscount([TEST_SUBSCRIPTION_PRODUCT._id], false);
+
+			const { order, note } = await orderOf([TEST_SUBSCRIPTION_PRODUCT, TEST_DISCOUNTED_PRODUCT]);
+
+			expect(note).toBeUndefined();
+			expect(order?.items.map((item) => item.discountPercentage)).toEqual([null, null]);
+		});
 	});
 
 	it('issues the paid-order effects once when the transition is reached twice', async () => {

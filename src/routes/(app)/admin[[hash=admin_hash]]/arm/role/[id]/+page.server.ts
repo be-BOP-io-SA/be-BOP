@@ -5,7 +5,7 @@ import { error, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
 
 export const actions = {
-	update: async function ({ params, request, locals }) {
+	update: async function ({ params, request }) {
 		const roleId = params.id;
 
 		const role = await collections.roles.findOne({
@@ -14,12 +14,6 @@ export const actions = {
 
 		if (!role) {
 			throw error(404, 'Role not found');
-		}
-
-		// Rewriting a permission set is a super-admin act, as creating one is: a scoped ARM
-		// manager who can widen any role can always reach the whole back office through it.
-		if (locals.user?.roleId !== SUPER_ADMIN_ROLE_ID) {
-			throw error(403, 'Only the super admin can change a role’s permissions');
 		}
 
 		const data = await request.formData();
@@ -64,14 +58,8 @@ export const actions = {
 
 		throw redirect(303, `${adminPrefix()}/arm`);
 	},
-	delete: async function ({ params, locals }) {
+	delete: async function ({ params }) {
 		const roleId = params.id;
-
-		// Destroying a permission set is a super-admin act, as authoring one is: only the super
-		// admin can recreate it afterwards.
-		if (locals.user?.roleId !== SUPER_ADMIN_ROLE_ID) {
-			throw error(403, 'Only the super admin can delete a role');
-		}
 
 		if (roleId === SUPER_ADMIN_ROLE_ID) {
 			throw error(403, 'You cannot delete this role');

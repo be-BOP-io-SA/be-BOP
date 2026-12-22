@@ -16,6 +16,10 @@
 	let endsAtElement: HTMLInputElement;
 	let availableProductList = data.products;
 	let subscriptions = data.subscriptions;
+	// Required combinations gate the discount, they are not what gets discounted — so a
+	// subscription belongs here even though it can never be the discounted product itself.
+	// That is what lets a customer subscribe and buy in the same order (#2718).
+	$: combinationProductList = [...availableProductList, ...subscriptions];
 	let wholeCatalog = false;
 	let mode = 'percentage';
 	let productFreeLine = 2;
@@ -116,7 +120,7 @@
 	{#if mode === 'percentage'}
 		<fieldset class="form-label">
 			<legend>{t('admin.discount.channelApplication')}</legend>
-			{#each [{ value: 'web', label: t('admin.discount.channelWeb') }, { value: 'web-pos', label: t('admin.discount.channelWebPos') }, { value: 'pos-touch', label: t('admin.discount.channelPosTouch') }, { value: 'nostr-bot', label: 'Nostr-bot' }] as channel}
+			{#each [{ value: 'web', label: t('admin.discount.channelWeb') }, { value: 'web-pos', label: t('admin.discount.channelWebPos') }, { value: 'pos-touch', label: t('admin.discount.channelPosTouch') }, { value: 'nostr-bot', label: 'Nostr-bot' }, { value: 'api', label: t('admin.discount.channelApi') }] as channel}
 				<label class="checkbox-label">
 					<input type="checkbox" name="channels" value={channel.value} class="form-checkbox" />
 					{channel.label}
@@ -137,6 +141,14 @@
 	{/if}
 
 	{#if mode === 'percentage'}
+		<label class="form-label flex flex-row items-center gap-2">
+			<input class="form-checkbox" type="checkbox" name="acceptSubscriptionInCart" />
+			{t('admin.discount.acceptSubscriptionInCart')}
+		</label>
+		<p class="text-sm text-gray-600 -mt-2">
+			{t('admin.discount.acceptSubscriptionInCartHint')}
+		</p>
+
 		<label class="form-label">
 			{t('admin.discount.requiredCode')}
 			<input
@@ -204,7 +216,7 @@
 							{product}
 							{comboIdx}
 							{prodIdx}
-							{availableProductList}
+							availableProductList={combinationProductList}
 							on:change={() => (combinations = combinations)}
 							on:remove={() => {
 								combo.products = combo.products.filter((_, idx) => idx !== prodIdx);
