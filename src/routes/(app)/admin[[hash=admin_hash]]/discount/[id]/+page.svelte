@@ -180,6 +180,7 @@
 			<MultiSelect
 				--sms-options-bg="var(--body-mainPlan-backgroundColor)"
 				name="subscriptionIds"
+				liSelectedClass="whitespace-normal"
 				options={subscriptions.map((p) => ({ label: p.name, value: p._id }))}
 				selected={(data.discount.subscriptionIds ?? []).map((p) => ({
 					value: p,
@@ -329,6 +330,7 @@
 				<MultiSelect
 					--sms-options-bg="var(--body-mainPlan-backgroundColor)"
 					name="productIds"
+					liSelectedClass="whitespace-normal"
 					options={availableProductList.map((p) => ({ label: p.name, value: p._id }))}
 					selected={data.discount.productIds.map((p) => ({
 						value: p,
@@ -342,6 +344,7 @@
 					<MultiSelect
 						--sms-options-bg="var(--body-mainPlan-backgroundColor)"
 						name="requiredTagIds"
+						liSelectedClass="whitespace-normal"
 						options={data.tags.map((t) => ({ label: t.name, value: t._id }))}
 						selected={(data.discount.requiredTagIds ?? []).map((id) => ({
 							value: id,
@@ -407,8 +410,9 @@
 			>{t('admin.discount.addProduct')}
 		</button>
 	{/if}
-	<div class="flex flex-row justify-between gap-2">
-		<div class="flex gap-2 w-min">
+	<!-- On a phone these buttons take three lines, too much to keep them over the fields. -->
+	<div class="flex flex-wrap justify-between gap-2 max-sm:!static">
+		<div class="flex flex-wrap gap-2">
 			<input
 				type="submit"
 				class="btn btn-blue text-white"
@@ -417,7 +421,7 @@
 			/>
 			<button
 				type="submit"
-				class="btn btn-green text-white ml-auto whitespace-nowrap"
+				class="btn btn-green text-white"
 				form="updateSubscriptionsWithMissingDiscountsForm"
 				disabled={updateSubscriptionsWithMissingDiscountsProcess === 'in-progress'}
 			>
