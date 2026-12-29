@@ -12,6 +12,21 @@
 	$: qrUrl = `${$page.url.pathname}/payment/${payment.id}/qrcode`;
 	// The card QR is the one a shop can choose to hide on the terminal.
 	$: showQr = presentation?.kind === 'qr' && !(payment.method === 'card' && hideCreditCardQrCode);
+	// The exact amount is what identifies a Nano payment, so it is also shown to copy by hand.
+	$: nanoQuote = nanoAmount(payment.method === 'nano' ? payment.address : undefined);
+
+	function nanoAmount(uri: string | undefined) {
+		const m = uri ? /^nano:(nano_[a-z0-9]{60})\?amount=(\d{1,39})$/.exec(uri) : null;
+		if (!m) {
+			return null;
+		}
+		const raw = m[2].padStart(31, '0');
+		const fraction = raw.slice(-30).replace(/0+$/, '');
+		return {
+			address: m[1],
+			amount: raw.slice(0, -30).replace(/^0+(?=\d)/, '') + (fraction ? `.${fraction}` : '')
+		};
+	}
 </script>
 
 <svelte:head>
@@ -34,6 +49,11 @@
 		{#if payment.method === 'bitcoin'}
 			<p class="text-sm text-gray-600">
 				{t('order.clickQR')}
+			</p>
+		{/if}
+		{#if nanoQuote}
+			<p class="break-all">
+				{t('order.payToCompleteNano', { amount: nanoQuote.amount, address: nanoQuote.address })}
 			</p>
 		{/if}
 	{/if}

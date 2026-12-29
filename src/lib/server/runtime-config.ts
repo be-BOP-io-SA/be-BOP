@@ -456,6 +456,12 @@ Amount: {{amount}} {{currency}}</p>`,
 <p>Lightning invoice: {{paymentAddress}}</p>`,
 			default: true as boolean
 		},
+		'order.payment.pending.nano': {
+			subject: 'Order #{{orderNumber}}',
+			html: `<p>Payment for order #{{orderNumber}} is pending, see <a href="{{orderLink}}">{{orderLink}}</a></p>
+<p>Please pay with a Nano wallet using this link: <a href="{{paymentAddress}}">{{paymentAddress}}</a></p>`,
+			default: true as boolean
+		},
 		'order.payment.pending.bitcoin': {
 			subject: 'Order #{{orderNumber}}',
 			html: `<p>Payment for order #{{orderNumber}} is pending, see <a href="{{orderLink}}">{{orderLink}}</a></p>

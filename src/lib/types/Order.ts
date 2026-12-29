@@ -511,6 +511,7 @@ export const PAYMENT_METHOD_EMOJI: Record<PaymentMethod, string> = {
 	free: '🆓',
 	taler: '🅣',
 	osb: '🇵🇫',
+	nano: '🅝',
 	custom: '🧾'
 };
 
