@@ -31,7 +31,8 @@ const METHOD_RANK: Record<PaymentMethod, number> = {
 	'point-of-sale': 6,
 	free: 7,
 	'bank-transfer': 8,
-	custom: 9
+	custom: 9,
+	nano: 10
 };
 
 export const ALL_PAYMENT_PROCESSOR_SLUGS = (Object.keys(PROCESSORS) as PaymentProcessorSlug[]).sort(

@@ -36,6 +36,7 @@ const PENDING_PAYMENT_TEMPLATE = {
 	paypal: 'order.payment.pending.paypal',
 	taler: 'order.payment.pending.taler',
 	osb: 'order.payment.pending.osb',
+	nano: 'order.payment.pending.nano',
 	custom: 'order.payment.pending.custom',
 	'point-of-sale': null,
 	free: null
@@ -177,6 +178,8 @@ async function handleOrderNotification(order: Order): Promise<void> {
 							content += `\n\nPlease pay this invoice: ${payment.address}`;
 						} else if (payment.method === 'card') {
 							content += `\n\nPlease pay using this link: ${payment.address}`;
+						} else if (payment.method === 'nano') {
+							content += `\n\nPlease pay with a Nano wallet: ${payment.address}`;
 						}
 					}
 					if (payment.status === 'paid' && !isOrderFullyPaid(order)) {

@@ -7,6 +7,7 @@ export { default as btcpayServer } from './btcpay-server/declaration';
 export { default as custom } from './custom/declaration';
 export { default as free } from './free/declaration';
 export { default as lnd } from './lnd/declaration';
+export { default as nano } from './nano/declaration';
 export { default as osb } from './osb/declaration';
 export { default as paypal } from './paypal/declaration';
 export { default as phoenixd } from './phoenixd/declaration';

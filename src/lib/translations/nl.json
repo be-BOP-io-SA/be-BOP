@@ -2437,6 +2437,7 @@
 			"point-of-sale": "Verkooppunt",
 			"taler": "Taler",
 			"osb": "OSB (Bankkaart)",
+			"nano": "Nano (XNO)",
 			"unavailable": "Geen betaalmethoden beschikbaar."
 		},
 		"paymentStatus": "Betalingsstatus",
@@ -2840,7 +2841,8 @@
 			"paypal": "Betaald met: PayPal",
 			"point-of-sale": "Betaald in de winkel",
 			"taler": "Betaald met: Taler",
-			"osb": "Betaald met: OSB-bankkaart"
+			"osb": "Betaald met: OSB-bankkaart",
+			"nano": "Betaald met: Nano (XNO)"
 		},
 		"paidWithSummary": {
 			"bank-transfer": "Betaald met: geverifieerde bankoverschrijving",
@@ -2853,9 +2855,11 @@
 			"paypal": "Betaald met: PayPal",
 			"point-of-sale": "Betaald in de winkel",
 			"taler": "Betaald met: Taler",
-			"osb": "Betaald met: OSB"
+			"osb": "Betaald met: OSB",
+			"nano": "Betaald met: Nano (XNO)"
 		},
 		"payToComplete": "Betaal om de bestelling af te ronden.",
+		"payToCompleteNano": "Stuur precies {amount} XNO naar {address}.",
 		"payToCompleteBitcoin": {
 			"one": "Na 1 bevestiging wordt de betaling bevestigd.",
 			"other": "De betaling wordt bevestigd na {count} bevestigingen.",

@@ -2437,6 +2437,7 @@
 			"point-of-sale": "Ponto de venda",
 			"taler": "Taler",
 			"osb": "OSB (Cartão bancário)",
+			"nano": "Nano (XNO)",
 			"unavailable": "Nenhum método de pagamento disponível."
 		},
 		"paymentStatus": "Estado do pagamento",
@@ -2840,7 +2841,8 @@
 			"paypal": "Pago com: PayPal",
 			"point-of-sale": "Pago na loja",
 			"taler": "Pago com: Taler",
-			"osb": "Pago com: cartão bancário OSB"
+			"osb": "Pago com: cartão bancário OSB",
+			"nano": "Pago com: Nano (XNO)"
 		},
 		"paidWithSummary": {
 			"bank-transfer": "Pago com: transferência bancária verificada",
@@ -2853,9 +2855,11 @@
 			"paypal": "Pago com: PayPal",
 			"point-of-sale": "Pago na loja",
 			"taler": "Pago com: Taler",
-			"osb": "Pago com: OSB"
+			"osb": "Pago com: OSB",
+			"nano": "Pago com: Nano (XNO)"
 		},
 		"payToComplete": "Pague para completar a encomenda.",
+		"payToCompleteNano": "Envie exatamente {amount} XNO para {address}.",
 		"payToCompleteBitcoin": {
 			"one": "O pagamento será confirmado após 1 confirmação.",
 			"other": "O pagamento será confirmado após {count} confirmações.",

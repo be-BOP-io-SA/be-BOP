@@ -17,6 +17,7 @@ export const ALL_PAYMENT_METHODS = [
 	'paypal',
 	'taler',
 	'osb',
+	'nano',
 	'custom'
 ] as const;
 export type PaymentMethod = (typeof ALL_PAYMENT_METHODS)[number];
