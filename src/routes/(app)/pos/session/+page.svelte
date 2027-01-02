@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { fetchEventSource } from '@microsoft/fetch-event-source';
+	import { fetchEventSource } from 'fetch-sse-kit';
 	import Picture from '$lib/components/Picture.svelte';
 	import PriceTag from '$lib/components/PriceTag.svelte';
 	import CheckCircleOutlined from '~icons/ant-design/check-circle-outlined';

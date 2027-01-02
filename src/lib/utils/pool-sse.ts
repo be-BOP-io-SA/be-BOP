@@ -1,4 +1,4 @@
-import { fetchEventSource } from '@microsoft/fetch-event-source';
+import { fetchEventSource } from 'fetch-sse-kit';
 import { invalidate } from '$app/navigation';
 import { UrlDependency } from '$lib/types/UrlDependency';
 import { debounce } from '$lib/utils/debounce';
