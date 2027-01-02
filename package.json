@@ -65,7 +65,7 @@
 		"@aws-sdk/s3-request-presigner": "^3.1135.0",
 		"@fontsource/gloock": "^5.0.0",
 		"@fontsource/poppins": "^4.5.10",
-		"@microsoft/fetch-event-source": "^2.0.1",
+		"fetch-sse-kit": "^0.1.0",
 		"@tinymce/tinymce-svelte": "^1.0.1",
 		"bcryptjs": "^2.4.3",
 		"bech32": "^2.0.0",
